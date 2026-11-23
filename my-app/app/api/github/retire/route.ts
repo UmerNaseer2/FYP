@@ -16,8 +16,9 @@
 //   - deleting the note in GitHub brings the version back.
 // Older copies of the app skip the note, since it is not a .sql file.
 //
-// Retiring is about what Deploy offers. The apply route runs the SQL it is
-// sent and does not read GitHub, the same as for the order of versions.
+// Retiring is first about what Deploy offers. The apply route also checks:
+// it reads the family folder and refuses to apply a retired version that is
+// posted to it directly (code version_retired). Rolling one back stays open.
 //
 // Like the push route this FAILS CLOSED: when the family folder can't be read,
 // nothing is written. The write is create-only (no sha), so two people
@@ -49,7 +50,6 @@ import {
 } from "@/lib/github/registry";
 import {
   familyFolderPath,
-  parseRegistryFileName,
   registryRoot,
   reservedFolderProblem,
   retiredMarkerName,
@@ -57,8 +57,8 @@ import {
 import {
   describeGitHubFailure,
   familyPathProblem,
-  findRetiredNote,
-  findVersionFiles,
+  findExactRetiredNote,
+  findRetireTarget,
   githubErrorCode,
   readRetireReason,
   readRetireVersion,
@@ -175,9 +175,11 @@ export async function POST(req: NextRequest) {
   const listing = await listFamilyFiles(config, input.root, input.database, input.schema, input.scriptName);
   if (!listing.ok) return listingFailed(listing, input);
 
-  // 5. Only a version the folder really has can be retired.
-  const { up } = findVersionFiles(listing.files, input.version);
-  if (!up) {
+  // 5. Only a version the folder really has can be retired, and only the one
+  //    the request spells: the same numbers and the same ending. Deploy reads
+  //    versions loosely ("1.0.0-rc1" sorts with 1.0.0); retiring must not.
+  const target = findRetireTarget(listing.files, input.version);
+  if (!target) {
     return fail(
       404,
       "version_missing",
@@ -187,14 +189,14 @@ export async function POST(req: NextRequest) {
 
   // The note goes beside its migration under the SAME spelling of the version
   // (an old v1.0.sql gets v1.0.retired.md), as a rollback does.
-  const version = parseRegistryFileName(up.name)?.version ?? input.version;
+  const version = target.version;
   const noteName = retiredMarkerName(version);
   const path = registryPath(input, noteName);
 
   // 6. Retired already: say so, and change nothing. The path is the note's
   //    own, which may spell the version differently (v1.0.0.retired.md
   //    beside v1.0.sql).
-  const existing = findRetiredNote(listing.files, version);
+  const existing = findExactRetiredNote(listing.files, version);
   if (existing) {
     return NextResponse.json({ ok: true, already: true, version, path: registryPath(input, existing.name) });
   }

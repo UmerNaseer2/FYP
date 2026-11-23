@@ -1088,7 +1088,9 @@ function CompareScreenView({ query }: { query: string }) {
                     swap only fills the pickers, and the reader decides when to
                     run it. A tester missed it as plain text, so it is a
                     bordered button with Swap's turning arrows, and it names
-                    the target it puts on the source side. */}
+                    the target it puts on the source side: the connection and
+                    the schema, because two targets can sit on one connection
+                    and their buttons must not read the same. */}
                 {outcome.report && (
                   <Link
                     href={orgPath(
@@ -1096,10 +1098,15 @@ function CompareScreenView({ query }: { query: string }) {
                     )}
                     className="btn btn-secondary btn-sm cp-outcome__swap"
                     title={`Make ${outcome.displayName}.${outcome.schema} the source and ${source.displayName}.${source.schema} a target. Press Compare to run it.`}
+                    aria-label={`Use ${outcome.displayName}.${outcome.schema} as source`}
                   >
                     <RefreshIcon size={14} />
                     <span>
-                      Use <span className="cp-outcome__swap-name">{outcome.displayName}</span> as source
+                      Use{" "}
+                      <span className="cp-outcome__swap-name">
+                        {outcome.displayName}.{outcome.schema}
+                      </span>{" "}
+                      as source
                     </span>
                   </Link>
                 )}

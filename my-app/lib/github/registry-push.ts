@@ -302,20 +302,79 @@ export function findRetiredNote(entries: ReadonlyArray<RegistryEntry>, version: 
   return null;
 }
 
+// A version a retire request may name: whole numbers joined by single dots,
+// with an optional ending such as "-rc1". Nothing else, so "1x", "1..0",
+// "1.0.0.down" and "1.0.0+build" are not versions here.
+const RETIRE_VERSION = /^(\d+(?:\.\d+){0,3})(-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+
+// A retire version in parts: its numbers, and its ending ("" when it has none).
+function retireVersionParts(version: string): { numbers: number[]; ending: string } | null {
+  const match = RETIRE_VERSION.exec(version);
+  if (!match) return null;
+  return { numbers: match[1].split(".").map(Number), ending: match[2] ?? "" };
+}
+
 /**
  * The version a retire request names, or why it can't be one. Wider than
  * normalizePushVersion, because a version saved before that rule (a
- * "2.0.0-rc1", say) may need retiring too. The route then retires only a
- * version the folder really has. A leading "v" is dropped.
+ * "2.0.0-rc1", say) may need retiring too. Stricter than compareVersions,
+ * which reads "1x" and "1.0.0+build" as 1.0.0: retiring must never land on a
+ * version the request did not spell. A leading "v" is dropped.
  */
 export function readRetireVersion(raw: unknown): { version: string } | { error: string } {
   if (typeof raw !== "string" || raw.trim() === "") return { error: "Say which version to retire." };
   const bare = raw.trim().replace(/^v/i, "");
-  if (bare.length > 40 || !/^\d[0-9A-Za-z.+-]*$/.test(bare)) {
+  if (bare.length > 40 || !RETIRE_VERSION.test(bare)) {
     const shown = raw.trim().length > 40 ? `${raw.trim().slice(0, 40)}...` : raw.trim();
     return { error: `"${shown}" is not a version number, such as 1.2.0.` };
   }
   return { version: bare };
+}
+
+/**
+ * True when two versions are the same one for retiring: the same numbers
+ * (1.0 and 1.0.0 are one version) and the same ending, letter for letter.
+ * Either one not being a plain version makes this false.
+ */
+export function sameRetireVersion(a: string, b: string): boolean {
+  const left = retireVersionParts(a);
+  const right = retireVersionParts(b);
+  if (!left || !right || left.ending !== right.ending) return false;
+  const length = Math.max(left.numbers.length, right.numbers.length);
+  for (let index = 0; index < length; index += 1) {
+    if ((left.numbers[index] ?? 0) !== (right.numbers[index] ?? 0)) return false;
+  }
+  return true;
+}
+
+/**
+ * The migration file a retire request means, or null. Only a file whose own
+ * version is the requested one (sameRetireVersion) counts, and a file spelled
+ * exactly like the request wins over one spelled another way (v1.0.sql when
+ * 1.0.0 was asked for).
+ */
+export function findRetireTarget(
+  entries: ReadonlyArray<RegistryEntry>,
+  version: string,
+): { ref: RegistryFileRef; version: string } | null {
+  let other: { ref: RegistryFileRef; version: string } | null = null;
+  for (const entry of entries) {
+    const file = readEntry(entry);
+    if (!file || file.isDown || !sameRetireVersion(file.version, version)) continue;
+    const found = { ref: { name: entry.name, sha: entry.sha }, version: file.version };
+    if (file.version === version) return found;
+    other = other ?? found;
+  }
+  return other;
+}
+
+/** The retired note for exactly this version (sameRetireVersion), or null. */
+export function findExactRetiredNote(entries: ReadonlyArray<RegistryEntry>, version: string): RegistryFileRef | null {
+  for (const entry of entries) {
+    const note = retiredNoteVersion(entry);
+    if (note !== null && sameRetireVersion(note, version)) return { name: entry.name, sha: entry.sha };
+  }
+  return null;
 }
 
 /** The version guard's answer. Both refusals carry the family's highest version and the number to use. */
@@ -570,46 +629,73 @@ export function rollbackCommitMessage(kind: RollbackCommitKind, identity: PushId
 /** The longest reason for retiring a version, in characters. */
 export const MAX_RETIRE_REASON_LENGTH = 500;
 
+// Characters nobody can see, which could hide text or change how a line
+// reads: control characters (all but line break and tab, handled apart), the
+// marks that flip the reading direction, and the zero-width ones.
+const INVISIBLE_IN_REASON =
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
 /**
- * The reason a retire request gives, or why it can't be kept. Absent, null or
- * only spaces mean no reason. Line breaks and tabs are fine in a note; any
- * other invisible character is refused, since nobody could see it to remove
- * it.
+ * The reason a retire request gives, cleaned, or why it can't be kept.
+ * Absent, null or only spaces mean no reason.
+ *
+ * The reason ends up in a commit message and in a note in GitHub, so every
+ * invisible character is taken out here: control characters, the marks that
+ * flip the reading direction, and zero-width characters. A tab becomes a
+ * space, and every kind of line break becomes "\n". The length limit is
+ * checked on what is left.
  */
 export function readRetireReason(raw: unknown): { reason: string | null } | { error: string } {
   if (raw === undefined || raw === null) return { reason: null };
   if (typeof raw !== "string") return { error: "The reason was sent, but not as text." };
-  const reason = raw.replace(/\r\n?/g, "\n").trim();
+  const reason = raw
+    .replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")
+    .replace(/\t/g, " ")
+    .replace(INVISIBLE_IN_REASON, "")
+    .trim();
   if (reason === "") return { reason: null };
   if (reason.length > MAX_RETIRE_REASON_LENGTH) {
     return {
       error: `The reason is ${reason.length} characters long. Keep it to ${MAX_RETIRE_REASON_LENGTH} characters or fewer.`,
     };
   }
-  for (let index = 0; index < reason.length; index += 1) {
-    const code = reason.charCodeAt(index);
-    if ((code < 32 && code !== 9 && code !== 10) || code === 127) {
-      return { error: "The reason contains an invisible character. Retype it and try again." };
-    }
-  }
   return { reason };
 }
 
+/** The longest retire commit message, in characters. It is always one line. */
+const RETIRE_MESSAGE_MAX = 200;
+
 /**
- * The commit message that retires a version, "db/public/orders_fix v1.2.0:
- * retire", with the reason, when one was given, as its body.
+ * The commit message that retires a version, always ONE line:
+ * "db/public/orders_fix v1.2.0: retire", then ". Reason: ..." when a reason
+ * was given. Line breaks in the reason become spaces, so a reason can never
+ * add lines (a made-up "Co-authored-by:" trailer, say) to the commit.
  */
 export function retireCommitMessage(identity: PushIdentity, reason?: string | null): string {
   const subject = `${identityLine(identity)}: retire`;
-  const body = (reason ?? "").trim();
-  if (body === "") return subject;
-  return `${subject}\n\n${body.length > BODY_MAX ? `${body.slice(0, BODY_MAX - 3)}...` : body}`;
+  const why = (reason ?? "").replace(/\s+/g, " ").trim();
+  if (why === "") return subject;
+  const full = `${subject}. Reason: ${why}`;
+  return full.length > RETIRE_MESSAGE_MAX ? `${full.slice(0, RETIRE_MESSAGE_MAX - 3).trimEnd()}...` : full;
+}
+
+// One line of a reason as a Markdown quote line. The characters Markdown
+// reads as formatting get a backslash, so the line shows as typed: it cannot
+// start a heading, a list or a rule, and cannot hold a link or HTML.
+function quotedReasonLine(line: string): string {
+  const text = line
+    .trim()
+    .replace(/[\\`*_[\]<>#|~&]/g, "\\$&")
+    .replace(/^([-+=])/, "\\$1")
+    .replace(/^(\d+)([.)])/, "$1\\$2");
+  return text === "" ? ">" : `> ${text}`;
 }
 
 /**
  * The text of the note that retires a version, for whoever opens the folder
  * in GitHub: what retiring did, what it left alone, and how to undo it.
- * `date` is the day it was retired, shown in UTC.
+ * `date` is the day it was retired, shown in UTC. The reason is written as
+ * quoted lines, so nothing in it can pass for a part of the note itself.
  */
 export function retiredMarkerText(identity: PushIdentity, reason: string | null | undefined, date: Date): string {
   const why = (reason ?? "").trim();
@@ -624,7 +710,7 @@ export function retiredMarkerText(identity: PushIdentity, reason: string | null 
     "",
     `Retired on ${date.toISOString().slice(0, 10)} (UTC).`,
     "",
-    why === "" ? "No reason given." : `Reason: ${why}`,
+    ...(why === "" ? ["No reason given."] : ["Reason:", "", ...why.split("\n").map(quotedReasonLine)]),
     "",
     "To bring it back, delete this file.",
     "",

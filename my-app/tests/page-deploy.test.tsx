@@ -929,6 +929,88 @@ describe("the run itself", () => {
     await flushAsync();
   });
 
+  // D7: a rollback that was not checked, or that ran with warnings, is never
+  // reported as one that ran cleanly.
+  it("says which rollback the dry run did not check and which one ran with warnings", async () => {
+    const note = "It calls setval, which a rehearsal cannot undo, so it was not tried.";
+    setRoutes([
+      {
+        match: "/api/scripts/apply",
+        method: "POST",
+        body: {
+          success: true,
+          dryRun: true,
+          results: [
+            {
+              script_name: "invoices",
+              version: "1.0.1",
+              status: "rehearsed",
+              statements: 1,
+              rollbackCheck: "ok",
+              rollbackWarnings: ["there is no transaction in progress"],
+            },
+            {
+              script_name: "invoices",
+              version: "1.0.2",
+              status: "rehearsed",
+              statements: 1,
+              rollbackCheck: "not_checked",
+              rollbackNote: note,
+            },
+          ],
+        },
+      },
+      ...baseRoutes(),
+    ]);
+    render(<DeployPage />);
+    await selectBothVersions(/Dev box/);
+    const dryRun = await dryRunButton();
+    await waitFor(() => expect(dryRun).toBeEnabled());
+    fireEvent.click(dryRun);
+
+    await screen.findByText(
+      "Dry run clean · 2 migrations rehearsed · a rollback was not checked, see the rows",
+      undefined,
+      { timeout: 3000 }
+    );
+    const unchecked = screen.getAllByText(`The rollback of v1.0.2 was not checked. ${note}`);
+    expect(unchecked.length).toBeGreaterThan(0);
+    const warned = screen.getAllByText(
+      "The rollback of v1.0.1 ran in the rehearsal, but PostgreSQL warned: there is no transaction in progress. " +
+        "Expect the same when it is rolled back for real."
+    );
+    expect(warned.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/also ran cleanly/)).not.toBeInTheDocument();
+    await flushAsync();
+  });
+
+  it("still says a rollback ran cleanly when it ran with no warning", async () => {
+    setRoutes([
+      {
+        match: "/api/scripts/apply",
+        method: "POST",
+        body: {
+          success: true,
+          dryRun: true,
+          results: [
+            { script_name: "invoices", version: "1.0.1", status: "rehearsed", statements: 1, rollbackCheck: "ok" },
+            { script_name: "invoices", version: "1.0.2", status: "rehearsed", statements: 1, rollbackCheck: "ok" },
+          ],
+        },
+      },
+      ...baseRoutes(),
+    ]);
+    render(<DeployPage />);
+    await selectBothVersions(/Dev box/);
+    const dryRun = await dryRunButton();
+    await waitFor(() => expect(dryRun).toBeEnabled());
+    fireEvent.click(dryRun);
+
+    await screen.findByText("Dry run clean · 2 migrations rehearsed", undefined, { timeout: 3000 });
+    expect(screen.getAllByText("The rollback of v1.0.2 also ran cleanly in the rehearsal.").length).toBeGreaterThan(0);
+    await flushAsync();
+  });
+
   it("says a dry run that hit its own limit is not a fault in the script", async () => {
     setRoutes([
       {
@@ -1565,6 +1647,97 @@ describe("retiring a version that should never run", () => {
     expect(fetchCalls.filter((call) => call.url.includes("/api/github/pull"))).toHaveLength(pullsBefore);
     // Still offered, since nothing changed.
     expect(screen.getByRole("button", { name: "Run all (2)…" })).toBeInTheDocument();
+    await flushAsync();
+  });
+
+  const RETIRE_OK: FetchRoute = {
+    match: "/api/github/retire",
+    method: "POST",
+    body: { ok: true, already: false, version: "1.0.1", path: "shop/public/invoices/v1.0.1.retired.md", url: null },
+  };
+  const pulls = () => fetchCalls.filter((call) => call.url.includes("/api/github/pull")).length;
+
+  // M9: the retire worked, so the version leaves this page's list even when
+  // the list cannot be read again, and the toast offers to read it again.
+  it("drops the retired version at once when the list cannot be read again, and offers to try again", async () => {
+    setRoutes([RETIRE_OK, ...baseRoutes()]);
+    render(<DeployPage />);
+    await selectBothVersions(/Dev box/);
+    expect(screen.getByRole("button", { name: "Run all (2)…" })).toBeInTheDocument();
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Retire…" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Retire invoices v1.0.1?" });
+    // From here GitHub cannot be read.
+    setRoutes([
+      RETIRE_OK,
+      { match: "/api/github/pull", status: 502, body: { ok: false, error: "GitHub could not be reached." } },
+      ...baseRoutes(),
+    ]);
+    const pullsBefore = pulls();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retire v1.0.1" }));
+
+    const toast = await screen.findByText(
+      "v1.0.1 is retired, but the list could not be read again from GitHub. It may be out of date.",
+      undefined,
+      { timeout: 3000 }
+    );
+    expect(toast).toBeInTheDocument();
+    expect(pulls()).toBe(pullsBefore + 1);
+    // The list on screen no longer offers v1.0.1, though the old list did.
+    expect(screen.queryByRole("dialog", { name: "Retire invoices v1.0.1?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run all (2)…" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run v1.0.1…" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Run v1.0.2…" })).toBeInTheDocument();
+    expect(screen.getAllByText(RETIRED_NOTE).length).toBeGreaterThan(0);
+
+    // Try again reads the list once more. This time GitHub answers.
+    setRoutes([RETIRE_OK, pullAfterRetire(), ...baseRoutes()]);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(pulls()).toBe(pullsBefore + 2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument());
+    expect(retireCalls()).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Run v1.0.2…" })).toBeInTheDocument();
+    await flushAsync();
+  });
+
+  it("offers to try again once more when the second read fails too", async () => {
+    setRoutes([RETIRE_OK, ...baseRoutes()]);
+    render(<DeployPage />);
+    await selectBothVersions(/Dev box/);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Retire…" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Retire invoices v1.0.1?" });
+    setRoutes([RETIRE_OK, { match: "/api/github/pull", networkError: true }, ...baseRoutes()]);
+    const pullsBefore = pulls();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retire v1.0.1" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }, { timeout: 3000 }));
+    await waitFor(() => expect(pulls()).toBe(pullsBefore + 2));
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(retireCalls()).toHaveLength(1);
+    await flushAsync();
+  });
+
+  // D8: the dialog is busy only while the retire call is out, not while the
+  // list is read again afterwards.
+  it("frees the retire dialog as soon as the retire call answers, before the list is read again", async () => {
+    setRoutes([RETIRE_OK, pullAfterRetire(), ...baseRoutes()]);
+    render(<DeployPage />);
+    await selectBothVersions(/Dev box/);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Retire…" }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Retire invoices v1.0.1?" });
+    const release = holdNext("/api/github/pull");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retire v1.0.1" }));
+
+    expect(await screen.findByText("Retired v1.0.1. Deploy no longer offers it.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    // The read of the list is still out. Another version can be retired now.
+    fireEvent.click((await screen.findAllByRole("button", { name: "Retire…" }))[0]);
+    const next = await screen.findByRole("dialog", { name: "Retire invoices v1.0.2?" });
+    const confirm = within(next).getByRole("button", { name: "Retire v1.0.2" });
+    expect(confirm).toBeEnabled();
+    expect(within(next).queryByRole("button", { name: "Retiring…" })).not.toBeInTheDocument();
+    expect(within(next).getByRole("button", { name: "Cancel" })).toBeEnabled();
+
+    release();
     await flushAsync();
   });
 

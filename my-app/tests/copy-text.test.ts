@@ -93,3 +93,67 @@ it("throws when the browser refuses both ways", async () => {
 it("throws when the page has neither way to copy", async () => {
   await expect(copyText("x")).rejects.toThrow("The browser blocked the copy.");
 });
+
+it("puts the reader's text selection back after copying from the text box (C8)", async () => {
+  const para = document.createElement("p");
+  para.textContent = "ALTER TABLE orders ADD COLUMN note text;";
+  const button = document.createElement("button");
+  document.body.append(para, button);
+  const range = document.createRange();
+  range.setStart(para.firstChild!, 6);
+  range.setEnd(para.firstChild!, 18);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  expect(selection.toString()).toBe("TABLE orders");
+  // What a real copy does: selecting the hidden box takes the selection away.
+  (document as Doc).execCommand = jest.fn(() => {
+    document.getSelection()!.removeAllRanges();
+    return true;
+  });
+
+  await copyText("x", button);
+
+  const after = document.getSelection()!;
+  expect(after.rangeCount).toBe(1);
+  expect(after.toString()).toBe("TABLE orders");
+  expect(after.getRangeAt(0).startContainer).toBe(para.firstChild);
+  expect(after.getRangeAt(0).startOffset).toBe(6);
+  expect(after.getRangeAt(0).endOffset).toBe(18);
+});
+
+it("puts the selection inside a text box back, with the focus (C8)", async () => {
+  const editor = document.createElement("textarea");
+  editor.value = "SELECT 1;\nSELECT 2;";
+  document.body.appendChild(editor);
+  editor.focus();
+  editor.setSelectionRange(7, 16, "backward");
+  let boxWasFocused = false;
+  (document as Doc).execCommand = jest.fn(() => {
+    boxWasFocused = document.activeElement !== editor;
+    return true;
+  });
+
+  await copyText("x");
+
+  expect(boxWasFocused).toBe(true);
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe(7);
+  expect(editor.selectionEnd).toBe(16);
+  expect(editor.selectionDirection).toBe("backward");
+});
+
+it("puts the selection back when the browser refuses the copy too (C8)", async () => {
+  const editor = document.createElement("textarea");
+  editor.value = "SELECT 1;";
+  document.body.appendChild(editor);
+  editor.focus();
+  editor.setSelectionRange(2, 5);
+  (document as Doc).execCommand = () => false;
+
+  await expect(copyText("x")).rejects.toThrow("The browser blocked the copy.");
+
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe(2);
+  expect(editor.selectionEnd).toBe(5);
+});

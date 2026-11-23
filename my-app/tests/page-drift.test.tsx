@@ -32,8 +32,10 @@ import {
   render,
   resetPageState,
   routerCalls,
+  holdNext,
   setRoutes,
   setSearchParams,
+  setSessionLoading,
   setUser,
 } from "./helpers/render-page";
 import { schema } from "./helpers/snapshots";
@@ -605,5 +607,161 @@ describe("stopping tracking from the detail screen", () => {
       `Your role (Viewer) can't stop tracking a schema. ` +
         `Ask an admin to turn on "Stop tracking a schema" for this role.`
     );
+  });
+});
+
+describe("stopping tracking when the drift cannot be shown (U2)", () => {
+  const STOP = "Stop tracking schema_1 on Local Postgres";
+  const stopRoute = { match: /\/api\/lineage$/, method: "DELETE", body: { success: true } };
+  const deletes = () => fetchCalls.filter((c) => c.method === "DELETE");
+  const listOf = (list: TrackedSchemaListItem[]) => ({ match: /\/api\/lineage$/, body: list });
+  const audit = { match: "/api/lineage/audit", body: [] };
+  const failedRead = {
+    match: "/api/lineage/drift",
+    status: 500,
+    body: { error: "Could not reach localhost:5432." },
+  };
+  const notFound = { match: "/api/lineage/drift", status: 404, body: { error: "Not tracked." } };
+
+  it("offers it under a failed drift read, asks first, then removes the schema", async () => {
+    setRoutes([stopRoute, listOf([tracked({ id: 1 })]), failedRead, audit]);
+    render(<DriftPage />);
+
+    expect(await screen.findByText("Could not read this schema's drift")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: STOP }));
+    const dialog = await screen.findByRole("dialog", { name: "Stop tracking this schema?" });
+    expect(dialog).toHaveTextContent("schema_1 on Local Postgres and its captured snapshots");
+    expect(deletes()).toHaveLength(0);
+
+    setRoutes([stopRoute, listOf([]), failedRead, audit]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop tracking" }));
+
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(deletes()[0].body).toBe(JSON.stringify({ id: 1 }));
+    expect(await screen.findByText("Nothing tracked yet")).toBeInTheDocument();
+  });
+
+  it("offers it when the tracked schema is not found", async () => {
+    setRoutes([stopRoute, listOf([tracked({ id: 1 })]), notFound, audit]);
+    render(<DriftPage />);
+
+    expect(await screen.findByText("Tracked schema not found")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: STOP }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop tracking" }));
+
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(deletes()[0].body).toBe(JSON.stringify({ id: 1 }));
+  });
+
+  it("keeps it switched off there for a role that may not stop tracking", async () => {
+    setUser("viewer");
+    for (const [route, title] of [
+      [failedRead, "Could not read this schema's drift"],
+      [notFound, "Tracked schema not found"],
+    ] as const) {
+      setRoutes([listOf([tracked({ id: 1 })]), route, audit]);
+      render(<DriftPage />);
+      expect(await screen.findByText(title)).toBeInTheDocument();
+      const stop = screen.getByRole("button", { name: STOP });
+      expect(stop).toBeDisabled();
+      expect(stop).toHaveAccessibleDescription(
+        `Your role (Viewer) can't stop tracking a schema. ` +
+          `Ask an admin to turn on "Stop tracking a schema" for this role.`
+      );
+      cleanup();
+    }
+  });
+});
+
+describe("Stop tracking while the page is waiting (U3, U4)", () => {
+  const STOP = "Stop tracking schema_1 on Local Postgres";
+  const BUSY = "Stopping tracking of schema_1 on Local Postgres";
+  const stopRoute = (how: "ok" | "network down" = "ok") =>
+    how === "ok"
+      ? { match: /\/api\/lineage$/, method: "DELETE", body: { success: true } }
+      : { match: /\/api\/lineage$/, method: "DELETE", networkError: true as const };
+  const deletes = () => fetchCalls.filter((c) => c.method === "DELETE");
+
+  it("is off, with no refusal shown, until the session has loaded", async () => {
+    setSessionLoading();
+    setRoutes(routesFor([tracked({ id: 1 })], detail({ trackedSchemaId: 1 })));
+    render(<DriftPage />);
+
+    const stop = await screen.findByRole("button", { name: STOP });
+    expect(stop).toBeDisabled();
+    expect(stop).not.toHaveAttribute("title");
+    expect(stop).toHaveAccessibleDescription(
+      "Removes its snapshots and drift history. The database is not touched."
+    );
+    expect(screen.queryByText(/Your role/)).not.toBeInTheDocument();
+  });
+
+  it("shows progress and sends one DELETE while the server is answering", async () => {
+    setRoutes([stopRoute(), ...routesFor([tracked({ id: 1 })], detail({ trackedSchemaId: 1 }))]);
+    render(<DriftPage />);
+    const stop = await screen.findByRole("button", { name: STOP });
+
+    const release = holdNext("/api/lineage", "DELETE");
+    fireEvent.click(stop);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop tracking" }));
+
+    const busy = await screen.findByRole("button", { name: BUSY });
+    expect(busy).toBeDisabled();
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toHaveTextContent("Stopping…");
+    // A press on the busy button opens no second dialog and sends nothing.
+    fireEvent.click(busy);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(deletes()).toHaveLength(1);
+
+    setRoutes([stopRoute(), ...routesFor([], detail({ trackedSchemaId: 1 }))]);
+    release();
+    expect(await screen.findByText("Nothing tracked yet")).toBeInTheDocument();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it("takes the schema off the list at once, even when the list cannot be read again", async () => {
+    setSearchParams("tab=detail&schema=1");
+    setRoutes([
+      stopRoute(),
+      ...routesFor(
+        [tracked({ id: 1, driftStatus: "in_sync" }), tracked({ id: 2, driftStatus: "drifted" })],
+        detail({ trackedSchemaId: 1 })
+      ),
+    ]);
+    render(<DriftPage />);
+    fireEvent.click(await screen.findByRole("button", { name: STOP }));
+
+    // The DELETE works, the read of the list after it does not.
+    setRoutes([
+      stopRoute(),
+      { match: /\/api\/lineage$/, status: 500, body: { error: "down" } },
+      { match: "/api/lineage/drift", body: detail({ trackedSchemaId: 2, state: "drifted" }) },
+      { match: "/api/lineage/audit", body: [] },
+    ]);
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop tracking" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Stop tracking schema_2 on Local Postgres" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: STOP })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: BUSY })).not.toBeInTheDocument();
+    expect(screen.queryByText("schema_1")).not.toBeInTheDocument();
+  });
+
+  it("keeps the schema, says it is still tracked, and lets you try again when the network fails", async () => {
+    setRoutes([
+      stopRoute("network down"),
+      ...routesFor([tracked({ id: 1 })], detail({ trackedSchemaId: 1 })),
+    ]);
+    render(<DriftPage />);
+    fireEvent.click(await screen.findByRole("button", { name: STOP }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop tracking" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Network error while untracking the schema. It is still tracked."
+    );
+    expect(screen.getByRole("button", { name: STOP })).toBeEnabled();
+    expect(routerCalls.replace).toEqual([]);
   });
 });

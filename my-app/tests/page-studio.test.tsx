@@ -32,6 +32,7 @@ import {
   resetPageState,
   setCustomRole,
   setRoutes,
+  setSessionLoading,
   setUser,
 } from "./helpers/render-page";
 
@@ -646,5 +647,83 @@ describe("the Getting started list", () => {
 
     expect(await screen.findByText("An Admin sets this up.")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Set up GitHub" })).toBeNull();
+  });
+});
+
+describe("Stop tracking on the picked schema's card (U3, U4, U5)", () => {
+  const stopRoute = (how: "ok" | "network down" = "ok") =>
+    how === "ok"
+      ? { match: /\/api\/lineage$/, method: "DELETE", body: { success: true } }
+      : { match: /\/api\/lineage$/, method: "DELETE", networkError: true as const };
+  const deletes = () => fetchCalls.filter((c) => c.method === "DELETE");
+  const confirm = async () =>
+    fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Stop tracking this schema?" })).getByRole("button", {
+        name: "Stop tracking",
+      })
+    );
+
+  it("is off, with no refusal shown, until the session has loaded", async () => {
+    setSessionLoading();
+    setRoutes(baseRoutes([TRACKED]));
+    render(<StudioPage />);
+
+    const stop = await screen.findByRole("button", { name: "Stop tracking shop" });
+    expect(stop).toBeDisabled();
+    expect(stop).not.toHaveAttribute("title");
+    expect(screen.queryByText(/Your role/)).not.toBeInTheDocument();
+  });
+
+  it("names the schema and its connection in the dialog", async () => {
+    setRoutes(baseRoutes([TRACKED]));
+    render(<StudioPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop tracking shop" }));
+    const dialog = await screen.findByRole("dialog", { name: "Stop tracking this schema?" });
+    expect(dialog).toHaveTextContent("shop on Legacy box and its captured snapshots");
+  });
+
+  it("shows progress, sends one DELETE, and takes the schema off at once", async () => {
+    setRoutes([stopRoute(), ...baseRoutes([TRACKED])]);
+    render(<StudioPage />);
+    const stop = await screen.findByRole("button", { name: "Stop tracking shop" });
+
+    const release = holdNext("/api/lineage", "DELETE");
+    fireEvent.click(stop);
+    await confirm();
+
+    const busy = await screen.findByRole("button", { name: "Stopping tracking of shop" });
+    expect(busy).toBeDisabled();
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toHaveTextContent("Stopping…");
+    fireEvent.click(busy);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(deletes()).toHaveLength(1);
+    expect(deletes()[0].body).toBe(JSON.stringify({ id: 7 }));
+
+    // The DELETE works. The read of the list after it is held back, and the
+    // schema is gone from the page before that read answers.
+    const releaseList = holdNext("/api/lineage", "GET");
+    release();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Stop(ping)? tracking/ })).not.toBeInTheDocument()
+    );
+    setRoutes([stopRoute(), ...baseRoutes([])]);
+    releaseList();
+    await flushAsync();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it("keeps the schema and says it is still tracked when the DELETE fails", async () => {
+    setRoutes([stopRoute("network down"), ...baseRoutes([TRACKED])]);
+    render(<StudioPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop tracking shop" }));
+    await confirm();
+
+    expect(
+      await screen.findByText("Network error while untracking the schema. It is still tracked.")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop tracking shop" })).toBeEnabled();
   });
 });

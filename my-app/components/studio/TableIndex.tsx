@@ -102,6 +102,9 @@ export function TableIndex({ title, groups }: { title: string; groups: TableInde
           <button
             type="button"
             className={`ti-seg__btn${fold === "open" ? " is-on" : ""}`}
+            // Pressed while every card is open, so a screen reader hears the
+            // same state the sliding thumb shows.
+            aria-pressed={fold === "open"}
             onClick={() => foldAll(true)}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -113,6 +116,7 @@ export function TableIndex({ title, groups }: { title: string; groups: TableInde
           <button
             type="button"
             className={`ti-seg__btn${fold === "closed" ? " is-on" : ""}`}
+            aria-pressed={fold === "closed"}
             onClick={() => foldAll(false)}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

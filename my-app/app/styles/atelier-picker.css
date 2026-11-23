@@ -55,10 +55,8 @@
   display: grid; gap: 0; min-width: min(280px, 100%);
   border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
   box-shadow: var(--shadow-lg); overflow: hidden;
-  transform-origin: top center; animation: tp-drop 180ms cubic-bezier(.2, .8, .2, 1); }
+  transform-origin: top center; }
 .tp__step { display: grid; min-width: 0; }
-.tp__step--forward { animation: tp-from-right 220ms cubic-bezier(.2, .8, .2, 1); }
-.tp__step--back { animation: tp-from-left 220ms cubic-bezier(.2, .8, .2, 1); }
 
 /* The way back out, and where the schemas below come from. */
 .tp__crumb { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 6px 12px 6px 6px;
@@ -93,8 +91,7 @@
 .tp__row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 44px;
   padding: 4px 10px; border: 0; border-radius: var(--r-md); background: none; color: var(--ink);
   font: inherit; font-size: 14px; text-align: left; cursor: pointer;
-  transition: background-color 120ms ease;
-  animation: tp-row 200ms cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 18ms); }
+  transition: background-color 120ms ease; }
 .tp__row:hover { background: var(--surface-2); }
 .tp__row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 .tp__row[aria-pressed="true"] { background: var(--tint); font-weight: 600; }
@@ -111,8 +108,7 @@
 
 /* Rows that stand in while the schema list is on its way. */
 .tp__skels { display: grid; gap: 2px; padding: 2px 0 4px; }
-.tp__skel { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px;
-  animation: tp-row 200ms cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 40ms); }
+.tp__skel { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px; }
 .tp__skel i { display: block; height: 12px; border-radius: var(--r-pill);
   background: linear-gradient(90deg, var(--surface-2) 0%, var(--surface-3) 50%, var(--surface-2) 100%);
   background-size: 200% 100%; animation: sk 1.4s ease-in-out infinite; }
@@ -131,6 +127,17 @@
   transition: width 220ms cubic-bezier(.2, .8, .2, 1), background-color 220ms ease; }
 .tp__dots i.on { width: 16px; background: var(--ink); }
 
+/* The entrances. Every keyframe set below starts from invisible, so they are
+   asked for only where motion is welcome. Anywhere else (reduced motion, or a
+   browser that does not know the question) the panel, the step and the rows
+   are simply there, fully visible, with no animation to wait for. */
+@media (prefers-reduced-motion: no-preference) {
+  .tp__panel { animation: tp-drop 180ms cubic-bezier(.2, .8, .2, 1); }
+  .tp__step--forward { animation: tp-from-right 220ms cubic-bezier(.2, .8, .2, 1); }
+  .tp__step--back { animation: tp-from-left 220ms cubic-bezier(.2, .8, .2, 1); }
+  .tp__row { animation: tp-row 200ms cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 18ms); }
+  .tp__skel { animation: tp-row 200ms cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 40ms); }
+}
 @keyframes tp-drop { from { opacity: 0; transform: translateY(-6px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes tp-from-right { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
 @keyframes tp-from-left { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: none; } }
@@ -153,7 +160,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tp__loading i, .tp__panel, .tp__step, .tp__row, .tp__skel, .tp__skel i { animation: none; }
+  .tp__loading i, .tp__skel i { animation: none; }
   .tp__go, .tp__back svg, .tp__dots i { transition: none; }
   .tp__row:hover .tp__go, .tp__back:hover svg { transform: none; }
 }

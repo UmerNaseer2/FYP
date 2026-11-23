@@ -44,7 +44,7 @@
  */
 
 import "@testing-library/jest-dom";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { MigrationWorkbench } from "@/components/studio/MigrationWorkbench";
 import {
@@ -1199,5 +1199,31 @@ describe("what the editor reports about the script", () => {
     // The Rollback tab has its own list; the migration's notes do not describe it.
     fireEvent.click(screen.getByRole("tab", { name: "Rollback" }));
     expect(screen.queryByText("Notes on this migration (1)")).not.toBeInTheDocument();
+  });
+});
+
+describe("when the browser will not copy the script (C6, C7)", () => {
+  // jsdom has no navigator.clipboard and no document.execCommand, which is
+  // what a browser that refuses both ways of copying looks like from here.
+  const BLOCKED_TITLE = "The browser blocked the copy. Select the script and copy it yourself.";
+
+  it("says Copy blocked on the side panel's button", async () => {
+    show();
+    const copy = screen.getByRole("button", { name: "Copy" });
+    fireEvent.click(copy);
+
+    await waitFor(() => expect(copy).toHaveTextContent(/^Copy blocked$/));
+    expect(copy).toHaveAttribute("title", BLOCKED_TITLE);
+  });
+
+  it("says Copy blocked in the full screen view too, where it once said nothing", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Open the script" }));
+    const dialog = await screen.findByRole("dialog");
+    const copy = within(dialog).getByRole("button", { name: "Copy" });
+    fireEvent.click(copy);
+
+    await waitFor(() => expect(copy).toHaveTextContent(/^Copy blocked$/));
+    expect(copy).toHaveAttribute("title", BLOCKED_TITLE);
   });
 });

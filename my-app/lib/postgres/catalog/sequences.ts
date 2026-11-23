@@ -5,7 +5,7 @@
 import type { PoolClient } from "pg";
 import { COMPARE_IGNORED_TABLES } from "../helpers";
 import { stripSchemaFromExpr } from "../normalize";
-import { sequenceOwnerTable } from "../snapshot-facts";
+import { sequenceOwnerTable, sequenceReadByDefault } from "../snapshot-facts";
 import type { SequenceSnapshot, TableSnapshot } from "../types";
 
 export type SequenceRow = {
@@ -20,17 +20,6 @@ export type SequenceRow = {
   owned_by_table: string | null;
   owned_by_column: string | null;
 };
-
-/**
- * The sequence a `nextval('name'::regclass)` default reads, or null when the
- * default is not one. Defaults are already schema-stripped, and PostgreSQL
- * quotes the name only when it needs quotes, so either form is read.
- */
-function sequenceReadByDefault(columnDefault: string | null): string | null {
-  const match = /^\s*nextval\s*\(\s*'([^']+)'/i.exec(columnDefault ?? "");
-  if (!match) return null;
-  return match[1].replace(/^"(.*)"$/, "$1").replace(/""/g, '"');
-}
 
 export async function readSequences(client: PoolClient, schemaName: string): Promise<SequenceRow[]> {
   // deptype 'a' (auto) is a serial column's sequence, 'i' (internal) is an
@@ -121,8 +110,19 @@ export function attachSequenceOptions(
     // as a serial, the comparison hid which sequence its default names, and
     // the script built the wrong sequence. So it is listed as a sequence of
     // its own and the column keeps an ordinary default.
+    //
+    // The same goes for a column with no nextval default at all: a sequence
+    // tied by hand with OWNED BY, or a serial whose default was dropped.
+    // CREATE TABLE does not make that sequence, so hidden behind its column
+    // it was never created, dropped or compared. An identity column has no
+    // default and does count with its sequence, so it is left alone.
+    //
+    // PostgreSQL still ties the sequence to the column (pg_depend), which
+    // decides who owns it, so that fact is kept in tiedToTable.
     const read = sequenceReadByDefault(column.columnDefault);
-    if (read !== null && read !== sequence.name) {
+    if (read === null ? !column.identity : read !== sequence.name) {
+      sequence.tiedToTable = ownerName;
+      sequence.tiedToColumn = column.name;
       sequence.ownedByTable = null;
       sequence.ownedByColumn = null;
       continue;

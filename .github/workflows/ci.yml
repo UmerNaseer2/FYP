@@ -437,7 +437,12 @@ jobs:
           [ "$(docker inspect -f '{{.Config.User}}' "$id")" = 1001:1001 ]
           [ "$(docker inspect -f '{{.HostConfig.CapDrop}}' "$id")" = '[ALL]' ]
           [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$id")" = host ]
-          ! docker inspect -f '{{range .Mounts}}{{.Type}} {{end}}' "$id" | grep -qE 'bind|volume'
+          # "! a | b" can never fail a step (bash -e ignores a negated
+          # command), so each "must not" check below exits by hand.
+          if docker inspect -f '{{range .Mounts}}{{.Type}} {{end}}' "$id" | grep -qE 'bind|volume'; then
+            echo "The app container has a bind or volume mount."
+            exit 1
+          fi
           [ "$(docker compose exec -T app id -u)" = 1001 ]
           if docker compose exec -T app sh -c 'echo x > /app/probe' 2> /dev/null; then
             echo "The app could write to its own files."
@@ -454,7 +459,7 @@ jobs:
           timeout 300 docker compose up -d --wait
           [ "$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)" = 200 ]
           sleep 10
-          ! docker compose logs app | grep 'tick failed'
+          if docker compose logs app | grep 'tick failed'; then exit 1; fi
 
       - name: Offer the image and the kit as a download
         uses: actions/upload-artifact@v4
@@ -624,12 +629,42 @@ jobs:
             pg_lsclusters -h | awk '$1 == 16 { print $4 }' | grep -q online || break
             sleep 1
           done
-          ! pg_lsclusters -h | awk '$1 == 16 { print $4 }' | grep -q online
+          if pg_lsclusters -h | awk '$1 == 16 { print $4 }' | grep -q online; then
+            echo "PostgreSQL 16 did not stop."
+            exit 1
+          fi
           bash /opt/schema-studio/setup.sh < /dev/null 2>&1 | tee "$RUNNER_TEMP/run4.txt"
           grep -q 'PostgreSQL 16 is stopped. Starting it.' "$RUNNER_TEMP/run4.txt"
           [ "$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)" = 200 ]
           sleep 10
-          ! docker compose logs app | grep 'tick failed'
+          if docker compose logs app | grep 'tick failed'; then exit 1; fi
+
+      # setup.sh waits for a cluster that is still shutting down and starts it
+      # once it is down. Make that state on purpose: hold a session open and
+      # ask for a smart stop. PostgreSQL then stays listed as online but turns
+      # new connections away until the session ends, as it does just after
+      # "service postgresql stop".
+      - name: "Run 5: PostgreSQL still shutting down"
+        working-directory: /opt/schema-studio
+        run: |
+          docker compose stop
+          port="$(pg_lsclusters -h | awk '$1 == 16 { print $3; exit }')"
+          (cd / && sudo -u postgres psql -qAt -p "$port" -c 'SELECT pg_sleep(8)' > /dev/null) &
+          sleep 1
+          (cd / && sudo -u postgres pg_ctlcluster -m smart 16 main stop) &
+          for _ in $(seq 20); do
+            pg_isready -q -p "$port" || break
+            sleep 0.25
+          done
+          if pg_isready -q -p "$port"; then
+            echo "PostgreSQL did not start shutting down."
+            exit 1
+          fi
+          pg_lsclusters -h | awk '$1 == 16 { print $4 }' | grep -q online
+          bash /opt/schema-studio/setup.sh < /dev/null 2>&1 | tee "$RUNNER_TEMP/run5.txt"
+          grep -q 'PostgreSQL 16 is stopped. Starting it.' "$RUNNER_TEMP/run5.txt"
+          [ "$(curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)" = 200 ]
+          wait
 
       - name: Show the app's logs
         if: failure()

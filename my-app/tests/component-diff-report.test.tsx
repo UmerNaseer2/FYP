@@ -431,6 +431,27 @@ describe("the list of tables above the cards", () => {
     expect(screen.getByRole("group", { name: "Fold the table cards" })).toHaveAttribute("data-fold", "open");
   });
 
+  it("tells a screen reader which of Expand all and Collapse all is on (U8)", () => {
+    const { container } = render(
+      <DiffReport report={engine(["customers", "invoices"], [])} allowDataLoss={false} />
+    );
+    const expand = screen.getByRole("button", { name: "Expand all" });
+    const collapse = screen.getByRole("button", { name: "Collapse all" });
+    expect(expand).toHaveAttribute("aria-pressed", "true");
+    expect(collapse).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(collapse);
+    expect(expand).toHaveAttribute("aria-pressed", "false");
+    expect(collapse).toHaveAttribute("aria-pressed", "true");
+
+    // One card opened by hand: neither is on.
+    const card = container.querySelector<HTMLDetailsElement>('[data-table-card="add:customers"]')!;
+    card.open = true;
+    fireEvent(card, new Event("toggle"));
+    expect(expand).toHaveAttribute("aria-pressed", "false");
+    expect(collapse).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("says the cards are mixed after one is folded by hand", () => {
     const { container } = render(
       <DiffReport report={engine(["customers", "invoices"], [])} allowDataLoss={false} />

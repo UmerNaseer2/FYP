@@ -105,6 +105,16 @@ export type SequenceSnapshot = SequenceOptions & {
   name: string;
   ownedByTable: string | null;
   ownedByColumn: string | null;
+  /**
+   * Set for a sequence that PostgreSQL ties to a column (pg_depend) while the
+   * column does not count with it: its default reads another sequence, or it
+   * has no nextval default at all. Such a sequence is listed as one of its
+   * own, so `ownedByTable` is null, but it still follows its table's owner
+   * and PostgreSQL refuses to change that owner by itself. The table is a
+   * bare name here, not the way regclass prints it.
+   */
+  tiedToTable?: string;
+  tiedToColumn?: string;
 };
 
 export type TypeKind = "ENUM" | "DOMAIN" | "COMPOSITE" | "RANGE";

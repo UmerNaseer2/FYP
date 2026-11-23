@@ -250,17 +250,78 @@ export function warningCount(cell: CellWarnings): number {
 // The rollback check on one outcome of an apply answer, as a page reads it.
 // Anything else counts as no answer, so a server without the check reads as
 // a dry run that did not try the rollbacks.
-export function readRollbackCheck(outcome: unknown): { rollbackCheck?: RollbackCheck; rollbackError?: string } {
+//
+// rollbackNote is the server's reason for a rollback it did not check, and
+// rollbackWarnings is what PostgreSQL warned about while a rollback ran. Each
+// is kept only beside the answer it belongs to.
+export type RollbackCheckAnswer = {
+  rollbackCheck?: RollbackCheck;
+  rollbackError?: string;
+  rollbackNote?: string;
+  rollbackWarnings?: string[];
+};
+
+export function readRollbackCheck(outcome: unknown): RollbackCheckAnswer {
   const record =
     typeof outcome === "object" && outcome !== null ? (outcome as Record<string, unknown>) : {};
   const check = record.rollbackCheck;
   if (check !== "ok" && check !== "failed" && check !== "none" && check !== "not_checked") return {};
+  const note = typeof record.rollbackNote === "string" ? record.rollbackNote.trim() : "";
+  const warnings = Array.isArray(record.rollbackWarnings)
+    ? record.rollbackWarnings.filter((warning): warning is string => typeof warning === "string" && warning.trim() !== "")
+    : [];
   return {
     rollbackCheck: check,
     ...(check === "failed" && typeof record.rollbackError === "string"
       ? { rollbackError: record.rollbackError }
       : {}),
+    ...(check === "not_checked" && note ? { rollbackNote: note } : {}),
+    ...(check === "ok" && warnings.length > 0 ? { rollbackWarnings: warnings } : {}),
   };
+}
+
+// What to say about a rollback the dry run could not check, with the
+// server's reason. A warning: nobody has seen this rollback work.
+export function rollbackUncheckedText(versionLabel: string, note: string): string {
+  return `The rollback of ${versionLabel} was not checked. ${note.trim()}`;
+}
+
+// What to say about a rollback that ran in the dry run with warnings from
+// PostgreSQL. It ran, but "cleanly" would be the wrong word for it.
+export function rollbackWarnedText(versionLabel: string, warnings: ReadonlyArray<string>): string {
+  const said = warnings.map((warning) => warning.trim().replace(/[.\s]+$/, "")).join("; ");
+  return (
+    `The rollback of ${versionLabel} ran in the rehearsal, but PostgreSQL warned: ${said}. ` +
+    `Expect the same when it is rolled back for real.`
+  );
+}
+
+/** How one dry run's rollback checks went, for a screen that sums them up. */
+export type RollbackSummary = {
+  /** The first version whose rollback failed. */
+  broken: { index: number; error?: string } | null;
+  /** The first version whose rollback was not checked, with the reason. */
+  unchecked: { index: number; note: string } | null;
+  /** The first version whose rollback ran with warnings. */
+  warned: { index: number; warnings: string[] } | null;
+  /** True only when a rollback ran, and none failed, warned or went unchecked. */
+  clean: boolean;
+};
+
+export function summarizeRollbackChecks(checks: ReadonlyArray<RollbackCheckAnswer>): RollbackSummary {
+  let broken: RollbackSummary["broken"] = null;
+  let unchecked: RollbackSummary["unchecked"] = null;
+  let warned: RollbackSummary["warned"] = null;
+  let ran = false;
+  let skipped = false;
+  checks.forEach((check, index) => {
+    if (check.rollbackCheck === "ok") ran = true;
+    if (check.rollbackCheck === "not_checked") skipped = true;
+    if (!broken && check.rollbackCheck === "failed") broken = { index, error: check.rollbackError };
+    if (!unchecked && check.rollbackNote) unchecked = { index, note: check.rollbackNote };
+    if (!warned && check.rollbackWarnings?.length) warned = { index, warnings: check.rollbackWarnings };
+  });
+  return { broken, unchecked, warned, clean: ran && !skipped && !broken && !warned };
 }
 
 // What to say about a rollback that failed when the dry run tried it. A
@@ -278,14 +339,20 @@ export function rollbackFailedText(
 }
 
 // The note a dry run row shows for its rollback check. Nothing for a row
-// whose rollback passed or that has none: Pre-flight already says which
-// versions carry no rollback.
+// that has no rollback: Pre-flight already says which versions carry none.
+// "Ran cleanly" is said only of a rollback that ran with no warning.
 export function rollbackCheckNotes(
-  cell: Pick<RunCell, "rollbackCheck" | "rollbackError"> | undefined,
+  cell: Pick<RunCell, "rollbackCheck" | "rollbackError" | "rollbackNote" | "rollbackWarnings"> | undefined,
   versionLabel: string
 ): { text: string; warn: boolean }[] {
   if (cell?.rollbackCheck === "failed") {
     return [{ text: rollbackFailedText(versionLabel, cell.rollbackError), warn: true }];
+  }
+  if (cell?.rollbackCheck === "not_checked" && cell.rollbackNote) {
+    return [{ text: rollbackUncheckedText(versionLabel, cell.rollbackNote), warn: true }];
+  }
+  if (cell?.rollbackCheck === "ok" && cell.rollbackWarnings?.length) {
+    return [{ text: rollbackWarnedText(versionLabel, cell.rollbackWarnings), warn: true }];
   }
   if (cell?.rollbackCheck === "not_checked") {
     return [

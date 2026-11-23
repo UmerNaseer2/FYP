@@ -186,12 +186,12 @@ describe("POST /api/github/retire, retiring a version", () => {
     const saves = writes();
     expect(saves.map((call) => `${call.method} ${call.url}`)).toEqual([`PUT ${fileUrl("v1.2.0.retired.md")}`]);
     expect(saves[0].body).not.toHaveProperty("sha");
-    expect(saves[0].body?.message).toBe("db/public/orders_fix v1.2.0: retire\n\nBreaks on the reporting replica");
+    expect(saves[0].body?.message).toBe("db/public/orders_fix v1.2.0: retire. Reason: Breaks on the reporting replica");
 
     // The note says what retiring means and how to undo it.
     const note = decoded(saves[0]);
     expect(note).toContain("# v1.2.0 of orders_fix is retired");
-    expect(note).toContain("Reason: Breaks on the reporting replica");
+    expect(note).toContain("Reason:\n\n> Breaks on the reporting replica\n");
     expect(note).toMatch(/Retired on \d{4}-\d{2}-\d{2} \(UTC\)\./);
     expect(note).toContain("To bring it back, delete this file.");
 
@@ -223,6 +223,51 @@ describe("POST /api/github/retire, retiring a version", () => {
     const { status } = await retire({ ...BASE, reason: "  \n " });
     expect(status).toBe(200);
     expect(writes()[0].body?.message).toBe("db/public/orders_fix v1.2.0: retire");
+  });
+
+  // D10: a reason is cleaned, never trusted. Nothing unseen reaches GitHub,
+  // the commit message stays one line, and the note keeps one heading.
+  it("cleans the reason before it reaches the commit message and the note", async () => {
+    threeVersions();
+    answers[`PUT ${fileUrl("v1.2.0.retired.md")}`] = saved("v1.2.0.retired.md");
+    const hidden = [0x07, 0x200b, 0x202e, 0xfeff].map((code) => String.fromCharCode(code)).join("");
+    const reason = `Breaks${hidden} the replica\r\n\r\n# v9.9.9 is fine\nCo-authored-by: Someone <a@b.test>`;
+    const { status } = await retire({ ...BASE, reason });
+    expect(status).toBe(200);
+    const [save] = writes();
+    const message = String(save.body?.message);
+    expect(message).toBe(
+      "db/public/orders_fix v1.2.0: retire. Reason: Breaks the replica # v9.9.9 is fine Co-authored-by: Someone <a@b.test>"
+    );
+    expect(message).not.toMatch(/[\r\n]/);
+    const note = decoded(save);
+    expect(note).toContain(
+      "Reason:\n\n> Breaks the replica\n>\n> \\# v9.9.9 is fine\n> Co-authored-by: Someone \\<a@b.test\\>\n\nTo bring it back"
+    );
+    expect(note.split("\n").filter((line) => line.startsWith("#"))).toEqual(["# v1.2.0 of orders_fix is retired"]);
+    for (const code of [0x07, 0x200b, 0x202e, 0xfeff]) {
+      expect(note).not.toContain(String.fromCharCode(code));
+      expect(message).not.toContain(String.fromCharCode(code));
+    }
+  });
+
+  // D9: 1.0.0 and 1.0.0-rc1 are equal to a loose comparison. Retiring one
+  // must never retire the other.
+  it("does not retire a look-alike of the version asked for", async () => {
+    answers[`GET ${FOLDER}`] = listing(["v1.0.0-rc1.sql", "a"], ["v1.1.0.sql", "b"]);
+    const { status, body } = await retire({ ...BASE, version: "1.0.0" });
+    expect(status).toBe(404);
+    expect(body.code).toBe("version_missing");
+    expect(writes()).toEqual([]);
+  });
+
+  it("retires the version asked for when a look-alike is already retired", async () => {
+    answers[`GET ${FOLDER}`] = listing(["v1.0.0.sql", "a"], ["v1.0.0-rc1.sql", "b"], ["v1.0.0-rc1.retired.md", "n"]);
+    answers[`PUT ${fileUrl("v1.0.0.retired.md")}`] = saved("v1.0.0.retired.md");
+    const { status, body } = await retire({ ...BASE, version: "1.0.0" });
+    expect(status).toBe(200);
+    expect(body.already).toBe(false);
+    expect(body.path).toBe("db/public/orders_fix/v1.0.0.retired.md");
   });
 
   it("accepts the version with a leading v", async () => {
@@ -310,7 +355,11 @@ describe("POST /api/github/retire, what it refuses before asking GitHub", () => 
     ["a version with a path in it", { ...BASE, version: "1.2.0/../x" }, "is not a version number"],
     ["a very long version, cut short", { ...BASE, version: long }, `"${long.slice(0, 40)}..." is not a version number`],
     ["a reason that is not text", { ...BASE, reason: 5 }, "The reason was sent, but not as text."],
-    ["a reason with an invisible character", { ...BASE, reason: "bad\u0007one" }, "invisible character"],
+    // D9: each of these reads as 1.2.0 to a loose comparison.
+    ["a version with a letter on its end", { ...BASE, version: "1.2x" }, '"1.2x" is not a version number'],
+    ["a version with two dots together", { ...BASE, version: "1.2..0" }, "is not a version number"],
+    ["a file name for a version", { ...BASE, version: "1.2.0.down" }, "is not a version number"],
+    ["a version with build text", { ...BASE, version: "1.2.0+build" }, "is not a version number"],
     ["a reason over 500 characters", { ...BASE, reason: "x".repeat(501) }, "The reason is 501 characters long."],
     ["a script name with a slash", { ...BASE, script_name: "orders/fix" }, ""],
     ["a missing database", { ...BASE, database_name: undefined }, ""],

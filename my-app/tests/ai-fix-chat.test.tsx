@@ -10,7 +10,7 @@
 // The server side of these fixes is tested in tests/ai-schema-chat.test.ts.
 
 import "@testing-library/jest-dom";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { SchemaChatButton } from "@/components/studio/SchemaChat";
 import type { ChatAnswer } from "@/lib/ai/features/schema-chat-view";
 import { flushAsync, holdNext, render, resetPageState, setRoutes, type FetchRoute } from "./helpers/render-page";
@@ -126,5 +126,23 @@ describe("schema chat drawer", () => {
     expect(signals[0]?.aborted).toBe(false);
     unmount();
     expect(signals[0]?.aborted).toBe(true);
+  });
+});
+
+describe("copying a draft the browser will not copy (C6)", () => {
+  it("says Copy blocked on the button, and how to copy by hand", async () => {
+    // jsdom has no navigator.clipboard and no document.execCommand: both ways
+    // of copying are refused.
+    setRoutes([chatRoute({ ...ANSWER, sql: "ALTER TABLE orders ADD COLUMN note text;" })]);
+    render(<SchemaChatButton />);
+    ask();
+
+    const copy = await screen.findByRole("button", { name: "Copy" });
+    fireEvent.click(copy);
+
+    await waitFor(() => expect(copy).toHaveTextContent(/^Copy blocked$/));
+    expect(
+      screen.getByText("Your browser blocked the clipboard. Select the SQL and copy it by hand.")
+    ).toBeInTheDocument();
   });
 });

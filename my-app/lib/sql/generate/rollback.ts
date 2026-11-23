@@ -7,7 +7,7 @@ import {
   isNarrowingType,
   typeSizeParams,
 } from "../../compare/diff";
-import { generateMigration } from "./migration";
+import { buildMigration } from "./migration";
 import { manualNoteCount } from "./render";
 import { oneLine } from "./statement-helpers";
 import type { MigrationOptions, SqlStatement } from "./types";
@@ -210,12 +210,21 @@ export function generateRollback(
   // to restore, and the post-migration state (which matches the source) becomes
   // the thing to change.
   const reverseReport = compareSchemas(report.right, report.left);
-  const inverse = generateMigration(reverseReport, {
-    allowDataLoss: true,
-    // The reversed report has the SOURCE on its right, and this script runs
-    // against the target — see the note on the option.
-    appliesToSchema: report.right.schema,
-  });
+  // A safe mode run keeps the old tables and columns. Where one of them had a
+  // name the migration needed, it was renamed and is still there under the
+  // parked name. The rollback gets the list, so it renames each one back
+  // instead of building a second one beside it. See name-clashes.ts.
+  const kept = forwardAllowedDataLoss ? [] : buildMigration(report, { allowDataLoss: false }).kept;
+  const inverse = buildMigration(
+    reverseReport,
+    {
+      allowDataLoss: true,
+      // The reversed report has the SOURCE on its right, and this script runs
+      // against the target: see the note on the option.
+      appliesToSchema: report.right.schema,
+    },
+    kept,
+  ).script;
 
   // What the forward migration destroyed, read off the ORIGINAL report so the
   // header describes the migration the user actually ran.
@@ -297,6 +306,13 @@ export function generateRollback(
       `The migration ran in safe mode, so nothing was dropped and the ` +
         `${restoredCount} restoring statement${restoredCount === 1 ? "" : "s"} ` +
         `will do nothing.`,
+    );
+  }
+  if (kept.length > 0) {
+    warnings.push(
+      `Safe mode renamed ${kept.length} thing${kept.length === 1 ? "" : "s"} it kept, to free ` +
+        `${kept.length === 1 ? "a name" : "names"} the migration needed. The rollback renames ` +
+        `${kept.length === 1 ? "it" : "them"} back.`,
     );
   }
   if (destroyedCount > 0) {

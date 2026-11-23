@@ -60,6 +60,7 @@ import {
   identityOptionsSuffix,
   nextvalSequenceName,
   sequenceOptionSteps,
+  tieSequenceStatements,
 } from "./sequences";
 import {
   literal,
@@ -737,14 +738,17 @@ export function alterStatementsForMatch(
         });
         // Ownership is what makes it a serial rather than a table plus a loose
         // sequence: it ties the sequence's lifetime to the column's.
-        stmts.push({
-          sql: `ALTER SEQUENCE ${q(sequenceName)} OWNED BY ${q(tName)}.${q(colName)};`,
-          description: `Tie sequence "${sequenceName}" to "${colName}" in "${tName}"`,
-          kind: "ALTER_SEQUENCE",
-          severity: "safe",
-          tableName: tName,
-          destructive: false,
-        });
+        // A sequence the target has already can belong to another role, and
+        // the tie is refused until it has the table's owner.
+        stmts.push(
+          ...tieSequenceStatements(
+            sequenceName,
+            tName,
+            colName,
+            `Tie sequence "${sequenceName}" to "${colName}" in "${tName}"`,
+            tableOwner
+          )
+        );
         // A new sequence starts at its START whatever the rows already hold.
         // Only on an integer column: max() + 1 has no meaning on anything else,
         // and a nextval default on, say, a text column is not worth guessing at.

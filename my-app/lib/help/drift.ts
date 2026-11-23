@@ -15,6 +15,7 @@ export const driftHelp: HelpTopic = {
     { text: "If it has drifted, read Expected and Actual to see which tables and columns changed.", target: anchor("drift-changes", ".dr-diff") },
     { text: "Choose how to deal with it: Author a migration, Re-baseline to live, or Acknowledge.", target: anchor("drift-actions", ".dr-actions") },
     "Press Check drift now to run the check again and record the result.",
+    "To stop watching a schema, press Stop tracking in the last row of the schema you opened.",
     { text: "Open the Schedule tab and pick a time under How often, so the schema is checked without anyone asking.", target: anchor("drift-tabs", ".dr-tabs") },
     "Open the Audit log tab to look back over every recorded check.",
   ],
@@ -46,6 +47,11 @@ export const driftHelp: HelpTopic = {
       meaning: "Records that a person has looked at the drift. It changes nothing in the database.",
     },
     {
+      term: "Stop tracking",
+      meaning:
+        "Removes the schema from the app, with its snapshots, lineage and drift history. The database is not touched. It needs the Stop tracking a schema permission.",
+    },
+    {
       term: "Recorded check",
       meaning:
         "A check that was saved to the audit log. The diff on the page is read live, so it can be newer than the last recorded check.",
@@ -72,6 +78,10 @@ export const driftHelp: HelpTopic = {
     {
       problem: "The schema's database can't be reached.",
       fix: "Open Connections and test the connection. It may have been removed, or its server may be down.",
+    },
+    {
+      problem: "A tracked schema no longer exists, or its drift can't be read.",
+      fix: "Stop tracking is still there, under the message. Press it, check the schema and connection the dialog names, and confirm. It can't be undone.",
     },
     {
       problem: "Automatic drift checking says Not running.",

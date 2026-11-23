@@ -9,7 +9,7 @@ import { retypesBehindKeptComputedColumns } from "./column-changes";
 import { sequencePlanFor, usesSerialShorthand } from "./columns";
 import { inboundForeignKeysByTable } from "./inbound-keys";
 import { dropIndexesFirst } from "./indexes";
-import { freeReusedNames } from "./name-clashes";
+import { freeReusedNames, restoreNameStatement, type ParkedName } from "./name-clashes";
 import { objectPhases } from "./object-phases";
 import { findPrivilege } from "./object-phase-types";
 import { holdBackDropsStillInUse } from "./safe-mode";
@@ -69,6 +69,23 @@ export function generateMigration(
   report: CompareReport,
   options: MigrationOptions = {},
 ): MigrationScript {
+  return buildMigration(report, options).script;
+}
+
+/**
+ * The script, plus the names safe mode leaves parked.
+ *
+ * To free a name the script renames whatever has it, and drops that further
+ * down. Safe mode holds some of those drops back, so the thing stays under its
+ * parked name: `kept` lists them. The rollback of a safe mode run passes the
+ * list back in as `restoring`, and the script it gets renames each one back.
+ * See name-clashes.ts.
+ */
+export function buildMigration(
+  report: CompareReport,
+  options: MigrationOptions = {},
+  restoring: ParkedName[] = [],
+): { script: MigrationScript; kept: ParkedName[] } {
   const allowDataLoss = options.allowDataLoss === true;
   const sourceSchema = report.left.schema;
   const statements: SqlStatement[] = [];
@@ -81,7 +98,7 @@ export function generateMigration(
   // Names the script is about to use that the target still gives to something
   // else. Worked out before anything is written, as it can take an identity
   // sequence's name back out of the plan, and has some grants written in full.
-  const clashes = freeReusedNames(report, allowDataLoss, plan);
+  const clashes = freeReusedNames(report, allowDataLoss, plan, restoring);
   const objects = objectPhases(
     report,
     options.appliesToSchema ?? report.right.schema,
@@ -90,6 +107,28 @@ export function generateMigration(
     clashes.adoptedSequences
   );
   const rightViews = report.right.views ?? [];
+  // Safe mode keeps some tables and columns the source no longer has, and a
+  // sequence tied to one of them stays tied: see name-clashes.ts. The untie
+  // that object-phases.ts writes for it is held back with the rest.
+  let untiesHeldBack = 0;
+  for (const statement of objects.beforeTables) {
+    if (statement.untiesSequence === undefined || !clashes.staysTied.has(statement.untiesSequence)) continue;
+    statement.needsArmedDrop = true;
+    untiesHeldBack++;
+  }
+  // A view, type or index that was moved to a parked name is dropped under
+  // that name. The statement itself is kept, because safe mode finds the drops
+  // it holds back by the statement.
+  for (const statement of [
+    ...objects.viewDrops,
+    ...objects.indexDropsFirst,
+    ...objects.indexes,
+    ...objects.afterViews,
+    ...objects.afterTables,
+  ]) {
+    const parkedSql = clashes.parkedDropSql.get(statement.sql);
+    if (parkedSql !== undefined) statement.sql = parkedSql;
+  }
 
   // ── Extensions ────────────────────────────────────────────────────────────
   // Ahead of everything. An extension brings its own types, operators,
@@ -109,6 +148,24 @@ export function generateMigration(
   // renames, so these name tables the way the target does. See name-clashes.ts.
   statements.push(...clashes.statements);
 
+  // ── Give back the names safe mode kept (rollback of a safe mode run) ──────
+  // Straight after, now that their own names are free. Tables and views
+  // first, as an index or a sequence is found through the one it is on. Two kinds wait for the
+  // table renames below: a name a table still has until it is renamed, and
+  // anything on a table that is found by the name the rename gives it.
+  const renamedAway = new Set(report.matchedTables.filter((m) => !m.exact).map((m) => m.right.name));
+  const renamedOnto = new Set(report.matchedTables.filter((m) => !m.exact).map((m) => m.left.name));
+  const ownedRenames = ownedSequenceRenamePairs(report, clashes.freedNames);
+  const namesOwnedRenamesFree = new Set(ownedRenames.map((pair) => pair.from));
+  const restoresAfterRenames = (parked: ParkedName) =>
+    renamedAway.has(parked.from) ||
+    namesOwnedRenamesFree.has(parked.from) ||
+    (parked.tableName !== undefined && renamedOnto.has(parked.tableName));
+  const holdsOthers = (parked: ParkedName) =>
+    parked.kind === "table" || parked.kind === "view" || parked.kind === "matview";
+  const tablesFirst = [...restoring.filter(holdsOthers), ...restoring.filter((parked) => !holdsOthers(parked))];
+  statements.push(...tablesFirst.filter((parked) => !restoresAfterRenames(parked)).map(restoreNameStatement));
+
   // ── Types and standalone sequences ────────────────────────────────────────
   // A CREATE TABLE below can name an enum or a domain, and a column
   // default can call nextval on a standalone sequence, so both have to exist
@@ -117,18 +174,31 @@ export function generateMigration(
   // A new standalone sequence whose name a serial or identity column's own
   // sequence still has waits until that one is renamed (below), or CREATE
   // SEQUENCE IF NOT EXISTS would see the old one and skip.
-  const ownedRenames = ownedSequenceRenamePairs(report, clashes.freedNames);
-  const namesOwnedRenamesFree = new Set(ownedRenames.map((pair) => pair.from));
+  // An untie of that name waits with it. It is meant for the new sequence,
+  // and run early it would untie the old one, which the rename then misses.
   const waitsForOwnedRename = (statement: SqlStatement) =>
-    statement.kind === "CREATE_SEQUENCE" && namesOwnedRenamesFree.has(statement.tableName);
-  statements.push(...objects.beforeTables.filter((statement) => !waitsForOwnedRename(statement)));
+    (statement.kind === "CREATE_SEQUENCE" && namesOwnedRenamesFree.has(statement.tableName)) ||
+    (statement.untiesSequence !== undefined && namesOwnedRenamesFree.has(statement.untiesSequence));
+  // The same goes for a new type or sequence whose name a table has until it
+  // is renamed. Then the whole block waits for the table renames, so the types
+  // stay in the order they depend on each other.
+  const waitsForTableRename = objects.beforeTables.some(
+    (statement) =>
+      (statement.kind === "CREATE_SEQUENCE" || statement.kind === "CREATE_TYPE") &&
+      renamedAway.has(statement.tableName)
+  );
+  const typesAndSequences = [
+    ...objects.beforeTables.filter((statement) => !waitsForOwnedRename(statement)),
+    ...objects.hoistedRoutines,
+  ];
+  if (!waitsForTableRename) statements.push(...objects.beforeTables.filter((statement) => !waitsForOwnedRename(statement)));
 
   // ── Functions a new table cannot be built without ─────────────────────────
   // After the types above, because a function's arguments or return type can
   // name one. Before the tables below, because a new table's DEFAULT or CHECK
   // may call one and PostgreSQL resolves both at CREATE TABLE time. Only the
   // functions actually named end up here — see ObjectPhases.hoistedRoutines.
-  statements.push(...objects.hoistedRoutines);
+  if (!waitsForTableRename) statements.push(...objects.hoistedRoutines);
 
   // ── Drop views ────────────────────────────────────────────────────────────
   // First, not last. A view holds its source columns in place: ALTER TABLE
@@ -162,8 +232,10 @@ export function generateMigration(
   // Straight after the table renames, so everything below (the sequence
   // settings in the alters, the owner and grant statements at the end) can use
   // the source's name for a serial or identity column's sequence.
+  if (waitsForTableRename) statements.push(...typesAndSequences);
   statements.push(...ownedRenames.map(ownedSequenceRenameStatement));
   statements.push(...objects.beforeTables.filter(waitsForOwnedRename));
+  statements.push(...tablesFirst.filter(restoresAfterRenames).map(restoreNameStatement));
 
   // ── Drop indexes whose name a new key takes ───────────────────────────────
   // Before the tables are created or altered: see keyNamesTheScriptAdds.
@@ -311,7 +383,8 @@ export function generateMigration(
         ? `; CASCADE also drops ${alsoDropped.join(", ")}`
         : "";
     statements.push({
-      sql: `DROP TABLE IF EXISTS ${q(table.name)} CASCADE;`,
+      // Under its parked name, if its own name was needed: see name-clashes.ts.
+      sql: `DROP TABLE IF EXISTS ${q(clashes.parkedTables.get(table.name) ?? table.name)} CASCADE;`,
       description: `Drop table "${table.name}" — WARNING: removes the table and all its data${cascadeNote}`,
       kind: "DROP_TABLE",
       severity: "breaking",
@@ -467,7 +540,7 @@ export function generateMigration(
   // skipping it is what let a safe-mode run report success over a materialized
   // view that still had the old definition and the old rows.
   const inertCount =
-    heldBackCount - destructiveCount - dropsStillInUse - retypesHeldForComputed;
+    heldBackCount - destructiveCount - dropsStillInUse - retypesHeldForComputed - clashes.heldBack - untiesHeldBack;
   if (inertCount > 0 && !allowDataLoss) {
     warnings.push(
       `${inertCount} view rebuild${inertCount === 1 ? " is" : "s are"} also commented ` +
@@ -477,14 +550,26 @@ export function generateMigration(
     );
   }
 
+  // What safe mode leaves under a parked name: whatever goes with a table or
+  // column it keeps, and whatever has its own drop held back.
+  const heldBackSql = new Set(
+    statements.filter((s) => s.destructive || s.needsArmedDrop === true).map((s) => s.sql),
+  );
+  const kept = allowDataLoss
+    ? []
+    : clashes.parked.filter((parked) => parked.dropSql === undefined || heldBackSql.has(parked.dropSql));
+
   return {
-    statements,
-    warnings,
-    sourceSchema: `${report.left.database}.${report.left.schema}`,
-    targetSchema: `${report.right.database}.${report.right.schema}`,
-    allowDataLoss,
-    destructiveCount,
-    heldBackCount,
+    script: {
+      statements,
+      warnings,
+      sourceSchema: `${report.left.database}.${report.left.schema}`,
+      targetSchema: `${report.right.database}.${report.right.schema}`,
+      allowDataLoss,
+      destructiveCount,
+      heldBackCount,
+    },
+    kept,
   };
 }
 

@@ -479,6 +479,165 @@ describe("what the replay check says about where it runs and its dry run", () =>
   });
 });
 
+describe("what the replay check says about a rollback the dry run did not see work", () => {
+  function dryRunAnswering(result: Record<string, unknown>): FetchRoute[] {
+    return [
+      ...baseRoutes(),
+      { match: /\/api\/deploy\/approvals\?/, method: "GET", body: { approvals: [] } },
+      {
+        match: "/api/scripts/apply",
+        method: "POST",
+        body: {
+          success: true,
+          dryRun: true,
+          results: [{ script_name: "app_core", version: "2.0.0", status: "rehearsed", ...result }],
+        },
+      },
+    ];
+  }
+
+  async function dryRun() {
+    await openReplayCheck();
+    const dry = await screen.findByRole("button", { name: "Dry run" });
+    await waitFor(() => expect(dry).toBeEnabled());
+    fireEvent.click(dry);
+    await screen.findByText("Dry run clean: rehearsed 1 version on Live, public. Nothing was written.");
+  }
+
+  it("says a rollback was not checked, with the reason", async () => {
+    const note = "It calls setval, which a rehearsal cannot undo, so it was not tried.";
+    setRoutes(dryRunAnswering({ rollbackCheck: "not_checked", rollbackNote: note }));
+    await dryRun();
+    expect(screen.getByText(new RegExp(`was not checked\\. ${note.replace(/[.]/g, "\\.")}`))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled();
+  });
+
+  it("says a rollback ran with warnings", async () => {
+    setRoutes(dryRunAnswering({ rollbackCheck: "ok", rollbackWarnings: ["there is no transaction in progress"] }));
+    await dryRun();
+    expect(
+      screen.getByText(/ran in the rehearsal, but PostgreSQL warned: there is no transaction in progress\./)
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a version retired in the GitHub registry", () => {
+  /** What /api/github/pull lists for one version. */
+  function pulled(over: Record<string, unknown>) {
+    return {
+      database_name: "shop",
+      schema_name: "public",
+      script_name: "app_core",
+      version: "2.0.0",
+      path: "shop/public/app_core/v2.0.0.sql",
+      sql_content: ADD_NOTE,
+      rollback_state: "none",
+      ...over,
+    };
+  }
+  const threeOnSource: FetchRoute = {
+    match: "/api/versionsync/ledger",
+    body: (url: string) =>
+      url.includes("connectionId=1")
+        ? { entries: [...SOURCE_LEDGER, entry("3.0.0", "2026-03-01T00:00:00Z")] }
+        : { entries: TARGET_LEDGER },
+  };
+
+  it("is marked Retired, cannot be replayed, and holds the versions after it", async () => {
+    setRoutes([
+      threeOnSource,
+      // The note names it "v2.0", which is the same version.
+      { match: "/api/github/pull", body: { ok: true, scripts: [pulled({ version: "2.0", retired: true })], warnings: [] } },
+      ...baseRoutes(),
+    ]);
+    await pickStagingToLive();
+
+    expect(await screen.findByText("Retired")).toBeInTheDocument();
+    expect(
+      screen.getByText("Retired, so it can't be replayed. Runs stop before this version")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/is retired in the GitHub registry, and a retired version can't be run on a database\./)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/delete its retired note in GitHub, then reload this page\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Run / })).toBeNull();
+    // Nothing was sent to the apply route.
+    expect(fetchCalls.some((call) => call.url.includes("/api/scripts/apply"))).toBe(false);
+  });
+
+  it("still offers the versions before it", async () => {
+    setRoutes([
+      threeOnSource,
+      { match: "/api/github/pull", body: { ok: true, scripts: [pulled({ version: "3.0.0", retired: true })], warnings: [] } },
+      ...baseRoutes(),
+    ]);
+    await pickStagingToLive();
+
+    expect(await screen.findByText("Retired")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Run v2\.0\.0/ })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /Run all/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Run .*v3\.0\.0/ })).toBeNull();
+  });
+
+  it("is not marked from a note in another database, schema or script group", async () => {
+    setRoutes([
+      {
+        match: "/api/github/pull",
+        body: {
+          ok: true,
+          scripts: [
+            pulled({ database_name: "other", retired: true }),
+            pulled({ schema_name: "audit", retired: true }),
+            pulled({ script_name: "reports", retired: true }),
+            pulled({}),
+          ],
+          warnings: [],
+        },
+      },
+      ...baseRoutes(),
+    ]);
+    await pickStagingToLive();
+
+    expect(await screen.findByRole("button", { name: /^Run v2\.0\.0/ })).toBeEnabled();
+    await waitFor(() => expect(fetchCalls.some((call) => call.url.includes("/api/github/pull"))).toBe(true));
+    expect(screen.queryByText("Retired")).toBeNull();
+  });
+
+  it("leaves the list as it is when GitHub cannot be read", async () => {
+    setRoutes([
+      { match: "/api/github/pull", status: 502, body: { ok: false, error: "GitHub could not be reached." } },
+      ...baseRoutes(),
+    ]);
+    await pickStagingToLive();
+
+    expect(await screen.findByRole("button", { name: /^Run v2\.0\.0/ })).toBeEnabled();
+    expect(screen.queryByText("Retired")).toBeNull();
+  });
+
+  it("shows the server's refusal when a version was retired after the list was read", async () => {
+    const refused =
+      'v2.0.0 of "app_core" is retired. A retired version can\'t be run on a database, so nothing was run. ' +
+      "A database that already ran it can still roll it back. To bring a retired version back, delete its retired note in GitHub.";
+    setRoutes([
+      ...baseRoutes(),
+      { match: /\/api\/deploy\/approvals\?/, method: "GET", body: { approvals: [] } },
+      {
+        match: "/api/scripts/apply",
+        method: "POST",
+        status: 409,
+        body: { success: false, code: "version_retired", error: refused, retired: [{ scriptName: "app_core", version: "2.0.0" }] },
+      },
+    ]);
+    await openReplayCheck();
+    const replay = await screen.findByRole("button", { name: "Replay 1 version" });
+    await waitFor(() => expect(replay).toBeEnabled());
+    fireEvent.click(replay);
+
+    expect(await screen.findByText("Replay refused. None of its versions were applied")).toBeInTheDocument();
+    expect(screen.getByText(refused)).toBeInTheDocument();
+  });
+});
+
 describe("what the replay check says about deleting rows", () => {
   /** The usual routes, with the SQL of the one version to replay swapped. */
   function routesReplaying(sql: string): FetchRoute[] {

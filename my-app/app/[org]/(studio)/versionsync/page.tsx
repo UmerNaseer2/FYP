@@ -46,6 +46,7 @@ import {
   versionTitle,
 } from "@/lib/versions/timeline";
 import { analyseRunRisk, readScriptLevel, scriptLabel } from "@/lib/deploy/risk";
+import { compareVersions } from "@/lib/versions/script-status";
 import { changeLevelWord, normalizeChangeLevel } from "@/lib/versions/change-level";
 import { EXECUTE_CANNOT_BE_READ, ROW_DESTROYING_NOT_BREAKING } from "@/lib/sql/guard";
 import { fingerprintBody } from "@/lib/deploy/approval-fingerprint";
@@ -53,7 +54,13 @@ import { countOf } from "@/lib/ui/plural";
 import { utcStamp } from "@/lib/ui/format-date";
 import { apiFetch } from "@/lib/ui/api-fetch";
 import { VersionLine, type LineStep } from "./VersionLine";
-import { readRollbackCheck, rollbackFailedText } from "../deploy/helpers";
+import {
+  readRollbackCheck,
+  rollbackFailedText,
+  rollbackUncheckedText,
+  rollbackWarnedText,
+  summarizeRollbackChecks,
+} from "../deploy/helpers";
 import "@/app/styles/atelier-versionsync.css";
 
 // Version Sync (version replay). Pick a Source (ahead) and a Target (behind).
@@ -186,7 +193,7 @@ type Reach = {
   runnable: LedgerEntry[];
   /** The first version the route would refuse, or null when every one can run. */
   stoppedBefore: LedgerEntry | null;
-  reason: "no-sql" | "out-of-order" | null;
+  reason: "no-sql" | "out-of-order" | "retired" | null;
   /** For "out-of-order": the version it would have had to be above. */
   blockedBy: string | null;
 };
@@ -194,23 +201,69 @@ type Reach = {
 /**
  * Cut a replay before the first version the apply route would refuse.
  *
- * Two things stop a run, and the route refuses the WHOLE run for either one:
+ * Three things stop a run, and the route refuses the WHOLE run for any one:
  *   - "no-sql": the Source applied the version before this tool stored the SQL
  *     it ran, so there is nothing to send (the route refuses blank SQL);
  *   - "out-of-order": the version does not move its script group forward
- *     (cutForwardOnly in lib/versions/sync, which follows the route's rule).
+ *     (cutForwardOnly in lib/versions/sync, which follows the route's rule);
+ *   - "retired": the version has a retired note in the Target's registry
+ *     folder, and a retired version is never run on a database.
  * Whichever comes first in the list is the one the run stops before.
  */
-function reachOf(entries: LedgerEntry[], targetEntries: LedgerEntry[]): Reach {
+function reachOf(entries: LedgerEntry[], targetEntries: LedgerEntry[], isRetired: IsRetired): Reach {
   const cut = cutForwardOnly(entries, targetEntries);
-  const gap = cut.runnable.findIndex((e) => !e.hasSql);
+  const gap = cut.runnable.findIndex((e) => !e.hasSql || isRetired(e));
   if (gap === -1) return cut;
   return {
     runnable: cut.runnable.slice(0, gap),
     stoppedBefore: cut.runnable[gap],
-    reason: "no-sql",
+    reason: cut.runnable[gap].hasSql ? "retired" : "no-sql",
     blockedBy: null,
   };
+}
+
+/** True for a version the Target's registry folder marks as retired. */
+type IsRetired = (entry: LedgerEntry) => boolean;
+
+/** One retired version in the registry, as /api/github/pull lists it. */
+type RetiredScript = { database: string; schema: string; scriptName: string; version: string };
+
+/**
+ * The retired versions in the GitHub registry, read from the same list Deploy
+ * reads (/api/github/pull). `key` says which pair they are read for, so a new
+ * pick or a re-read asks again. When the list cannot be read (GitHub is not
+ * set up, or did not answer) this is empty and nothing is marked: the apply
+ * route makes the same check and refuses a retired version by itself.
+ */
+function useRetiredScripts(key: string): RetiredScript[] {
+  const [retired, setRetired] = useState<RetiredScript[]>([]);
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    (async () => {
+      let found: RetiredScript[] = [];
+      try {
+        const res = await apiFetch("/api/github/pull", { cache: "no-store" });
+        const data = res.ok ? ((await res.json()) as { scripts?: unknown }) : null;
+        const scripts = Array.isArray(data?.scripts) ? (data.scripts as Array<Record<string, unknown>>) : [];
+        found = scripts
+          .filter((script) => script && script.retired === true)
+          .map((script) => ({
+            database: String(script.database_name ?? ""),
+            schema: String(script.schema_name ?? ""),
+            scriptName: String(script.script_name ?? ""),
+            version: String(script.version ?? ""),
+          }));
+      } catch {
+        found = [];
+      }
+      if (active) setRetired(found);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [key]);
+  return retired;
 }
 
 /** Why a run stops before `reach.stoppedBefore`, as one sentence ("" when it does not stop). */
@@ -220,6 +273,9 @@ function stopSentence(reach: Reach): string {
   const label = scriptLabel(stop.scriptName, stop.version);
   if (reach.reason === "no-sql") {
     return `${label} was applied to the Source before this tool stored the SQL it ran, so there is nothing to replay for it.`;
+  }
+  if (reach.reason === "retired") {
+    return `${label} is retired in the GitHub registry, and a retired version can't be run on a database.`;
   }
   // For a missing version blockedBy is always a version earlier in the same
   // list (the list only holds versions above the Target's head), which is why
@@ -260,7 +316,7 @@ async function sendReplay({
   sourceSchema: string;
   entries: LedgerEntry[];
   dryRun: boolean;
-}): Promise<ReplayOutcome & { brokenRollback?: BrokenRollback | null }> {
+}): Promise<ReplayOutcome & { brokenRollback?: BrokenRollback | null; rollbackToRead?: string | null }> {
   let res: Response;
   try {
     res = await apiFetch("/api/scripts/apply", {
@@ -303,7 +359,9 @@ async function sendReplay({
   const outcome = readReplayAnswer(res.status, data);
   // A clean dry run also tried each version's rollback. One that failed is a
   // warning beside the clean result, not a failure of the dry run.
-  return dryRun && outcome.ok ? { ...outcome, brokenRollback: firstBrokenRollback(data) } : outcome;
+  return dryRun && outcome.ok
+    ? { ...outcome, brokenRollback: firstBrokenRollback(data), rollbackToRead: rollbackToRead(data) }
+    : outcome;
 }
 
 /** A version whose rollback failed when the dry run tried it. */
@@ -325,6 +383,27 @@ function firstBrokenRollback(answer: ReplayAnswer | null): BrokenRollback | null
     return { label: scriptLabel(name, version), error: check.rollbackError };
   }
   return null;
+}
+
+/**
+ * What else a clean dry run has to say about the rollbacks it tried: one it
+ * could not check, or one that ran with warnings from PostgreSQL. Null when
+ * there is nothing to add.
+ */
+function rollbackToRead(answer: ReplayAnswer | null): string | null {
+  const results = Array.isArray(answer?.results) ? (answer.results as unknown[]) : [];
+  const labelOf = (index: number) => {
+    const row = (results[index] ?? {}) as { script_name?: unknown; version?: unknown };
+    return scriptLabel(
+      typeof row.script_name === "string" ? row.script_name : "",
+      typeof row.version === "string" ? row.version : ""
+    );
+  };
+  const summary = summarizeRollbackChecks(results.map(readRollbackCheck));
+  const lines: string[] = [];
+  if (summary.unchecked) lines.push(rollbackUncheckedText(labelOf(summary.unchecked.index), summary.unchecked.note));
+  if (summary.warned) lines.push(rollbackWarnedText(labelOf(summary.warned.index), summary.warned.warnings));
+  return lines.length > 0 ? lines.join(" ") : null;
 }
 
 /**
@@ -406,15 +485,27 @@ export default function VersionSyncPage() {
     return diffLedgers(source.entries, target.entries);
   }, [source.entries, target.entries]);
 
+  const targetConnection = connections.find((c) => String(c.id) === target.connectionId) ?? null;
+  const targetDatabase = targetConnection?.database_name ?? "";
+
+  // The versions retired in the Target's registry folder. A replay writes to
+  // the Target, so its folder is the one the apply route checks.
+  const [retiredTry, setRetiredTry] = useState(0);
+  const retiredScripts = useRetiredScripts(
+    target.connectionId && target.schema ? `${target.connectionId} ${target.schema} ${retiredTry}` : "",
+  );
+  const isRetired = useMemo<IsRetired>(() => {
+    const here = retiredScripts.filter((r) => r.database === targetDatabase && r.schema === target.schema);
+    return (entry) =>
+      here.some((r) => r.scriptName === entry.scriptName && compareVersions(r.version, entry.version) === 0);
+  }, [retiredScripts, targetDatabase, target.schema]);
+
   // How far a run down the missing list can get before the apply route would
   // refuse a version (reachOf). Run buttons are offered only on rows it reaches.
   const reach = useMemo(() => {
     if (diff === null || target.entries === null) return null;
-    return reachOf(diff.missing, target.entries);
-  }, [diff, target.entries]);
-
-  const targetConnection = connections.find((c) => String(c.id) === target.connectionId) ?? null;
-  const targetDatabase = targetConnection?.database_name ?? "";
+    return reachOf(diff.missing, target.entries, isRetired);
+  }, [diff, target.entries, isRetired]);
   // The Target as sentences name it: the saved connection, then the schema.
   const targetPlace = placeName(targetConnection?.name ?? "", target.schema);
   // Who may replay onto the Target. A role that may not run here by itself
@@ -460,7 +551,7 @@ export default function VersionSyncPage() {
   // under the list; it is here so a run the route would refuse is never sent.
   function requestApply(entries: LedgerEntry[]) {
     if (entries.length === 0 || target.entries === null) return;
-    const check = reachOf(entries, target.entries);
+    const check = reachOf(entries, target.entries, isRetired);
     if (check.stoppedBefore) {
       setApplyDone("");
       setRegistryNote(null);
@@ -673,6 +764,7 @@ export default function VersionSyncPage() {
                   source={source}
                   target={target}
                   reach={reach}
+                  isRetired={isRetired}
                   multiFamily={multiFamily}
                   apply={{
                     applying,
@@ -684,6 +776,8 @@ export default function VersionSyncPage() {
                     onReread: () => {
                       setApplyError(null);
                       target.retry();
+                      // A refusal can also mean a version was retired since.
+                      setRetiredTry((n) => n + 1);
                     },
                     mayRun,
                     askToRun,
@@ -765,12 +859,13 @@ type ApplyCtl = {
 
 // ── The diff result: status, missing list, what cannot run, timeline ────────
 function Result({
-  diff, source, target, reach, multiFamily, apply,
+  diff, source, target, reach, isRetired, multiFamily, apply,
 }: {
   diff: ReturnType<typeof diffLedgers>;
   source: Side;
   target: Side;
   reach: Reach;
+  isRetired: IsRetired;
   multiFamily: boolean;
   apply: ApplyCtl;
 }) {
@@ -859,6 +954,9 @@ function Result({
           ? `Replay ${reachable === 1 ? "the version" : "the versions"} before it first; then, if`
           : "If") +
         ` the GitHub registry still has ${stopLabel}, deploy it to the Target from the Deploy screen, and this list moves past it.`
+      : reach.reason === "retired"
+        ? (reachable > 0 ? `Replay ${reachable === 1 ? "the version" : "the versions"} before it first. ` : "") +
+          `To bring ${stopLabel} back, delete its retired note in GitHub, then reload this page.`
       : reach.reason === "out-of-order" && stop
         ? `Replay ${reachable === 1 ? "the version" : "the versions"} listed before it first: once ` +
           `${scriptLabel(stop.scriptName, reach.blockedBy ?? "")} is on the Target, ${stopLabel} moves to ` +
@@ -1046,6 +1144,7 @@ function Result({
                       <div className="vs-row-top">
                         <b>{displayVersion(e.version, true)}</b>
                         <ChangeLevelPill level={normalizeChangeLevel(e.changeType)} />
+                        {isRetired(e) && <span className="pill pill-drift">Retired</span>}
                         {title !== null && <span className="vs-row-title">{title}</span>}
                       </div>
                       <div className="vs-row-meta">
@@ -1085,7 +1184,11 @@ function Result({
                             </button>
                           ) : null
                         ) : i === reachable ? (
-                          <span className="vs-stopnote">Runs stop before this version</span>
+                          <span className="vs-stopnote">
+                            {reach.reason === "retired"
+                              ? "Retired, so it can't be replayed. Runs stop before this version"
+                              : "Runs stop before this version"}
+                          </span>
                         ) : (
                           <span className="vs-stopnote">Can&apos;t be reached yet: runs stop before {stopLabel}</span>
                         )}
@@ -1566,8 +1669,8 @@ function ReplayBody({
               "The replay saves this rollback on the Target as it is, and it can't be changed afterwards. " +
                 "Rolling this version back there later would fail the same way."
             )
-          : "",
-        warn: broken !== null,
+          : (result.rollbackToRead ?? ""),
+        warn: broken !== null || Boolean(result.rollbackToRead),
       });
       return;
     }

@@ -8,11 +8,11 @@ export const compareHelp: HelpTopic = {
   purpose:
     "Compare one source schema with up to six target schemas. Each target gets its own report of the differences and its own script that makes that target match the source. Comparing changes nothing in either database, and you can edit the script before you save it.",
   steps: [
-    { text: "Pick the source: the connection and schema that already look the way you want.", target: anchor("compare-pickers", ".cp-pair") },
+    { text: "Pick the source: the connection and schema that already look the way you want. The picker has two steps: first a connection, then one of its schemas.", target: anchor("compare-pickers", ".cp-pair") },
     { text: "Pick the target: the connection and schema that should be updated. Press Add target to compare the same source with more targets.", target: anchor("compare-targets", ".cp-target") },
     { text: "Tick Allow data loss or Compare row data only if you need them. A change to either one takes effect the next time you press Compare.", target: anchor("compare-options", ".cp-opts") },
     { text: "Press Compare. The app reads the schemas and shows one result for each target.", target: anchor("compare-run", ".cp-run") },
-    { text: "Read the Summary table and the report under it. Look at anything marked destructive or breaking first.", target: anchor("compare-results", ".cp-results") },
+    { text: "Read the count tiles, then the report under them. Look at anything marked destructive or breaking first.", target: anchor("compare-results", ".cp-results") },
     { text: "Review the Generated migration beside the report, or under it on a narrow screen. Script in the bar above each result jumps to it. You can edit the Migration tab and the Rollback tab freely.", target: anchor("compare-script", ".cp-grid > aside") },
     "Check the migration name, pick a change level and press Push to GitHub. That saves the script to your organization's registry.",
     "Open Deploy to run the saved script. Compare never runs it.",
@@ -73,6 +73,14 @@ export const compareHelp: HelpTopic = {
       fix: "Each target is compared with the source only. Targets are not compared with each other. Press Use (that target's name) as source at the top of its result to swap it with the source, then press Compare.",
     },
     {
+      problem: "A note says a sequence is kept.",
+      fix: "The changed column no longer reads that sequence, but a table or column the script leaves in place still does. Dropping it would be refused and stop the whole deploy, so the script keeps it. Remove it yourself once nothing reads it.",
+    },
+    {
+      problem: "A note says something is renamed to a name ending in _old.",
+      fix: "The source gives that name to something new, but safe mode keeps the old table, key, index or sequence that has it. So the old one is renamed to free the name, and its rows stay. The rollback renames it back. Turn on allow data loss to drop it instead.",
+    },
+    {
       problem: "I compared the wrong way round.",
       fix: "Press Use (the target's name) as source at the top of the result. The target becomes the source and the source becomes a target, and you press Compare to run it. With one target, Swap between the two pickers does the same and runs it straight away.",
     },
@@ -99,6 +107,14 @@ export const compareHelp: HelpTopic = {
   ],
   sections: [
     {
+      title: "Picking a schema",
+      body: [
+        "Click a picker. While it is empty it reads Choose a connection and schema. Pick a connection, then one of its schemas. Only schemas your role can read are listed.",
+        "Each step has a search box. Connections, at the top of the schema list, goes back a step.",
+        "With the keyboard, the arrow keys move through the list and Enter picks. Backspace in an empty search box goes back to the connections, and Escape closes the picker.",
+      ],
+    },
+    {
       title: "Several targets",
       body: [
         "Each target gets its own result, with its own diff and its own migration.",
@@ -109,11 +125,14 @@ export const compareHelp: HelpTopic = {
     {
       title: "Reading the report",
       body: [
+        "Four tiles count the tables: Added, Changed, Removed and In sync. Added, Changed and Removed add up to the number of changes in the header. Press a tile to show only that kind, in the list and on the map. Press it again to show everything.",
         "The Summary table has one row for every kind of object and four columns: In sync, Only in source, Only in target and Changed.",
+        "Some parts start folded. Click the header of the Summary table, or of the panel of critical and breaking changes, to open it. With more than one table card, every card starts folded too. The map starts hidden: press Show map.",
         "The bar above each result jumps to its Summary, its Map, its Tables and its Script, and the part you are reading is lit.",
         "The report lists tables first and schema objects after them. Click a group's header to fold it or open it.",
-        "When more than one table differs, a short list above the cards names them all. Press a name to open its card, or press Collapse all to fold every card at once.",
-        "Export this diff copies the report as Markdown, JSON or CSV, or prints it.",
+        "Tables with changes lists the tables under Added, Changed and Removed. Press a name to open its card and scroll to it. The switch on the list reads Expand all or Collapse all, and opens or folds every card at once.",
+        "Export this diff copies the report as Markdown, JSON or CSV, or prints it. Print / PDF opens every folded part first. Choose Save as PDF in the print dialog. The suggested file name is diff, then the source, then the target, the same as the JSON and CSV downloads.",
+        "Open the script, beside Reset and Copy in the Generated migration panel, shows the script over the whole window with its statements in run order. It is the same script, so an edit there is kept.",
       ],
     },
     {

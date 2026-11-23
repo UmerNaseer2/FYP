@@ -146,7 +146,8 @@ function AnswerView({
               </Button>
             )}
             <Button size="sm" variant="ghost" onClick={() => void copy()}>
-              <ClipboardIcon size={13} /> {copied === "yes" ? "Copied" : "Copy"}
+              <ClipboardIcon size={13} />{" "}
+              {copied === "yes" ? "Copied" : copied === "blocked" ? "Copy blocked" : "Copy"}
             </Button>
           </div>
           {answer.target && !canSave && (

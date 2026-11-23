@@ -114,7 +114,7 @@
 .cp-outcome__swap:hover svg { transform: rotate(180deg); }
 .cp-outcome__swap:active { transform: scale(0.96); }
 .cp-outcome__swap > span { display: inline-flex; align-items: baseline; gap: 0.3em; min-width: 0; }
-.cp-outcome__swap-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; font-weight: 700; }
+.cp-outcome__swap-name { max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 
 /* --- The bar over a result (components/studio/CompareJumpBar) -------------
    Summary, Map, Tables and Script. It sticks to the top of its result while

@@ -1422,6 +1422,7 @@ export function MigrationWorkbench({
           onReset={regenerate}
           onCopy={() => void copySql()}
           copied={copied}
+          copyBlocked={copyBlocked}
           tally={tally}
           onClose={() => setFull(false)}
         />

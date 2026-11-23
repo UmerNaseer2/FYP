@@ -170,11 +170,16 @@ export type RunCell = {
   rollbackCheck?: RollbackCheck;
   /** What PostgreSQL said when that rollback failed. */
   rollbackError?: string;
+  /** Why that rollback was not checked, when the server gave a reason. */
+  rollbackNote?: string;
+  /** What PostgreSQL warned about while that rollback ran. */
+  rollbackWarnings?: string[];
 };
 
 // How a dry run's try of one version's rollback went (the apply route's
 // rehearseRollbacks). "none": the version has no rollback. "not_checked":
-// the rehearsal stopped at a later version first.
+// the rehearsal stopped at a later version first, or the rollback could not
+// be tried safely (rollbackNote then says why).
 export type RollbackCheck = "ok" | "failed" | "none" | "not_checked";
 
 // What POST /api/scripts/apply reports for one migration in the run.
@@ -188,6 +193,8 @@ export type ApplyOutcome = {
   moreWarnings?: number;
   rollbackCheck?: RollbackCheck;
   rollbackError?: string;
+  rollbackNote?: string;
+  rollbackWarnings?: string[];
 };
 // The parts of the apply response this page reads.
 export type ApplyResponse = {

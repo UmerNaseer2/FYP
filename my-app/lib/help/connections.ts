@@ -11,7 +11,7 @@ export const connectionsHelp: HelpTopic = {
     { text: "Press Add connection. On an empty list the button reads Add your first connection.", target: anchor("add-connection", ".cn-page .page-head__actions") },
     "Under Quick start, pick Local Postgres or Hosted to fill in a name and the SSL mode each one needs. Hosted leaves the connection string to you.",
     "Type a Friendly name, such as students live or students local. It is the name shown in lists and breadcrumbs.",
-    "Give the details either way round: paste a postgres:// connection string, or fill in Host, Port, Database, User and Password.",
+    "Give the details either way round: paste a postgres:// connection string, or fill in Host, Port, Database, User and Password. The Paste button shows only on an https address or on localhost.",
     "Pick the SSL mode, then choose who may run migrations here.",
     "Press Test now to check that the database answers, then press Save connection.",
     { text: "Later, use Test, Edit or Delete on a connection's row. Delete removes it from the app, not the real database.", target: anchor("connection-list", ".cn-group-block") },
@@ -65,6 +65,10 @@ export const connectionsHelp: HelpTopic = {
     {
       problem: "Verify full fails but Require works.",
       fix: "The server uses a self-signed certificate, or the host name does not match it. Use Require, or give the server a certificate that can be checked.",
+    },
+    {
+      problem: "There is no Paste button beside the connection string.",
+      fix: "A browser lets a page read the clipboard only on an https address or on localhost. Anywhere else the button is left out. Click the box and paste by hand.",
     },
     {
       problem: "A button is switched off.",

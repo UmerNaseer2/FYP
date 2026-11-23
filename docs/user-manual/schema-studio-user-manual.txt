@@ -4,7 +4,7 @@
 ================================================================================
 
 VERSION: 2.5.0
-LAST UPDATED: 2026-11-17
+LAST UPDATED: 2026-11-23
 
 ================================================================================
 TABLE OF CONTENTS
@@ -141,7 +141,11 @@ ADDING A CONNECTION
      "dev local". The name is only for people to read: the app treats every
      connection the same way, whatever it is called.
   4. Enter the connection details, either way round:
-     • Connection string: paste a postgres:// URI
+     • Connection string: paste a postgres:// URI. A "Paste" button beside
+       the box fills it from the clipboard. The button shows only where the
+       browser lets a page read the clipboard, which means an https address
+       or localhost. On a plain http address there is no button, so paste by
+       hand.
      • Fields: Host, Port (usually 5432), Database, User, Password
   5. Pick the SSL mode:
      • Off — no encryption. Normal for a localhost loopback connection.
@@ -212,8 +216,9 @@ Once tracked, the schema appears as a card showing:
     schema. It is separate from the script versions that Deploy shows.
   • What the last drift check found, or "No drift check yet."
 
-Each card has buttons: "Open", "Check drift", "Compare", a button to stop
-tracking, and "Review drift" when the schema has drifted. Above the cards,
+Each card has buttons: "Open", "Check drift", "Compare", and "Review drift"
+when the schema has drifted. "Stop tracking" sits in its own row at the foot
+of the card you picked. Above the cards,
 "Refresh" reads the list again, and the filter chips (All, Drifted, In sync,
 Unreachable, Not checked) narrow it.
 
@@ -245,10 +250,20 @@ Note: Drift is informational. It doesn't auto-correct anything.
 
 UNTRACKING A SCHEMA
 -------------------
-On a schema card, click the stop tracking button. A dialog asks "Stop tracking
-this schema?". Press "Stop tracking" to confirm. This removes the schema from
-your dashboard and deletes its baseline snapshot. The database itself is not
-touched.
+"Stop tracking" is in two places:
+  • On the Dashboard, at the foot of the schema card you picked
+  • On the Drift page, in the last row of the schema you opened. It is there
+    even when the schema's drift could not be read, or the schema was not
+    found, so a schema that no longer exists can still be removed.
+
+A dialog asks "Stop tracking this schema?" and names the schema and its
+connection, so you can check it is the right one. Press "Stop tracking" to
+confirm. This removes the schema from your dashboard and deletes its captured
+snapshots, its lineage and its drift history. It can't be undone. The
+database itself is not touched.
+
+Stopping needs "Stop tracking a schema" (out of the box, Editor and Admin).
+For other roles the button is switched off and says why.
 
 ================================================================================
 5. COMPARE & AUTHOR
@@ -259,13 +274,20 @@ Compare two schemas and generate migration SQL to sync them.
 STARTING A COMPARISON
 ---------------------
   1. Go to Compare (left sidebar > Compare & Author)
-  2. Pick two schemas, each as a connection and a schema:
+  2. Pick two schemas:
      • "Source · the schema you want"
      • "Target · the schema that gets updated"
+     Each one is picked in two steps. Click the field, which reads "Choose a
+     connection and schema" while it is empty. First pick a connection from
+     the list, then pick one of its schemas. Each step has a search box. The
+     "Connections" button at the top of the schema list goes back a step.
+     Only schemas your role can read are listed.
+     With the keyboard: the arrow keys move through the list, Enter picks,
+     Backspace in an empty search box goes back to the connections, and
+     Escape closes the picker.
   3. Optionally click "Add target" to compare the same source with more
      targets, up to six. Each target is compared with the source only, not
-     with the other targets. "Use as source" on a target swaps it with the
-     source.
+     with the other targets.
   4. Set the two switches if you need them:
      • "Allow data loss": while it is off, statements that would delete data
        (DROP TABLE, DROP COLUMN) are written into the script commented out
@@ -280,12 +302,28 @@ The app will:
 
 Comparing changes nothing in either database.
 
+To compare the other way round, use the button at the top of a result. It is
+named after that target, for example "Use shop staging.public as source". It
+only fills the pickers: the target becomes the source and the old source
+becomes the target. Press "Compare" to run it.
+
 The "Saved sets" bar at the top keeps a source and its targets under a name,
 so you can open the same comparison again later ("Open a saved set…").
 
 READING THE DIFF
 ----------------
 Each target's result has:
+  • Four count tiles: "Added" (to create), "Changed" (to alter), "Removed"
+    (to drop) and "In sync" (tables left alone). Added, Changed and Removed
+    add up to the number of changes in the header. Press a tile to show only
+    that kind, in the list and on the map. Press it again to show everything.
+  • A bar with "Summary", "Map", "Tables" and "Script", which jump to that
+    part of the result
+  • A map of the changes. It starts hidden: press "Show map" to see it. The
+    choice is remembered in this browser.
+  • "Tables with changes": a list of the tables under Added, Changed and
+    Removed. Click a name to open that table's card and scroll to it. A
+    long group shows its first 12 names and a "+N more" button.
   • A "Summary" table with one row for every kind of object and four columns:
     In sync, Only in source, Only in target and Changed
   • The report itself, grouped by kind: tables (columns, primary key, foreign
@@ -293,6 +331,21 @@ Each target's result has:
     views, sequences, types, extensions, collations, functions, and ownership
     and grants
   • "Export this diff": Copy as Markdown, JSON, CSV, or Print / PDF
+
+Some parts start folded, so a big result fits on the screen:
+  • The "Summary" table. Click its header to open it.
+  • The panel of critical and breaking changes. Click its header too.
+  • Every table card, when the result has more than one. Click a card's
+    header to open it. A result with a single table card shows it open.
+The switch on the table list reads "Expand all" or "Collapse all". It opens
+or folds every table card at once.
+
+"Print / PDF" opens the browser's print dialog. Choose "Save as PDF" there to
+get a file. The page opens every folded part first and prints in the light
+theme, so nothing is left out. The suggested file name is
+diff_<source>_to_<target>, where each side is its connection, database and
+schema joined with "_", in lower case. The JSON and CSV downloads use the
+same name.
 
 A renamed table or column is written as a rename only when its structure
 matches and the two names are very close. Otherwise the report offers it as a
@@ -327,7 +380,10 @@ The generated SQL is fully editable, on both tabs. You can:
   • Reorder steps (be careful of dependencies)
   • Add your own SQL (e.g., data migrations, index creation)
   • Add comments for clarity
-"Reset" puts the generated script back and "Copy" copies it. Do not write
+"Reset" puts the generated script back and "Copy" copies it. "Open the
+script", beside them in the panel's toolbar, shows the script over the whole
+window with its statements listed in the order they run. It is the same
+script, so an edit made there is kept. "Close" or Escape goes back. Do not write
 BEGIN, COMMIT or ROLLBACK in a script: Deploy wraps the whole run in one
 transaction, and the panel refuses to push a script that has them.
 
@@ -424,9 +480,18 @@ both ledgers and shows:
     the order the Source ran them (these can be replayed)
   • "Cannot be replayed forward": versions the Target is already at or above.
     A replay only moves forward, so the server refuses these.
-  • "These schemas have diverged.": the Target has versions the Source does
-    not, so a replayed script may clash with the Target's own changes
+  • "The Target has N versions the Source doesn't": usually normal, for
+    example when the Target got them from Deploy or Quick run and the Source
+    was changed by hand. Version Sync never runs or undoes them. To check
+    whether the two schemas match, compare them in Compare & Author.
   • "You’re up-to-date!" when the Target has every version the Source has
+
+A missing version that was retired on Deploy (section 10) has a "Retired"
+pill and no "Run" button. A retired version can't be run on a database, so a
+replay stops before it. The rows after it say they can't be reached yet. The
+page gives the reason and what to do: replay the versions before it, and to
+bring the retired one back, delete its retired note in GitHub and reload the
+page.
 
 REPLAYING VERSIONS
 ------------------
@@ -441,7 +506,9 @@ REPLAYING VERSIONS
      rows, and a drift check that did not pass. A warning does not stop the
      run.
   4. Click "Dry run" to rehearse it (the scripts run and are then rolled back,
-     so nothing is written), or the "Replay" button to do it for real. If
+     so nothing is written), or the "Replay" button to do it for real. A dry
+     run also tries each version's rollback (see CHECKING THE ROLLBACK in
+     section 10) and reports one that failed or could not be checked. If
      your role may not run on the Target, the dialog offers "Ask for
      approval" instead (see WHO MAY APPLY in section 10).
   5. Each version's stored SQL is executed against the Target in order
@@ -550,6 +617,16 @@ the snapshot a check is comparing against, so running both at once would leave
 the recorded answer down to which request came back first.
 
 A schema that is back in sync keeps only the re-check.
+
+STOP TRACKING FROM DRIFT
+------------------------
+The last row of the schema you opened has a "Stop tracking" button, with the
+note "Removes its snapshots and drift history. The database is not touched."
+The row is also there when the page could not read the schema's drift, or
+could not find the schema, so you never have to go back to the Dashboard to
+remove it. It works the same way as on the Dashboard: a dialog names the
+schema and its connection, and it needs "Stop tracking a schema" (see
+UNTRACKING A SCHEMA in section 4).
 
 ================================================================================
 9. PERFORMANCE
@@ -716,7 +793,8 @@ and Verify.
      not pass. They are there to be read, and none of them stops the run.
   8. Click the "Dry run" button to rehearse: the scripts run against the
      target and are then rolled back, so nothing is written. It stops any
-     statement that takes longer than five minutes.
+     statement that takes longer than five minutes. The dry run also tries
+     each version's rollback (see CHECKING THE ROLLBACK below).
   9. Click the "Deploy" button to run for real. Both buttons name the range of
      versions. After a clean rehearsal the Run step offers "Deploy for real".
  10. The Run step shows how each migration went. If the run stopped, nothing
@@ -726,6 +804,58 @@ and Verify.
 
 If AI assistance is switched on (section 11), Pre-flight also has a panel
 "Review this run" with a button "Review with AI".
+
+CHECKING THE ROLLBACK
+---------------------
+A rollback script is saved with its version and can't be changed after the
+real run. So a dry run rehearses it too. Once every migration in the range
+has run, the dry run tries each version's rollback, newest first, and then
+undoes everything as usual. Nothing is written. Only a dry run does this. A
+real run does not try the rollbacks.
+
+The Run step says how it went under each version:
+  • "also ran cleanly in the rehearsal": the rollback ran with no error and
+    no warning, and nothing was left unchecked
+  • "failed in the rehearsal": the rollback has an error, which is shown.
+    Fix it in Script Editor before the real run.
+  • "ran in the rehearsal, but PostgreSQL warned": it ran, with a warning.
+    Expect the same warning when it is rolled back for real.
+  • "was not checked": the rehearsal could not try it, and the reason is
+    given. The usual one is a rollback that calls setval or a similar
+    function, such as an advisory lock, dblink or ending another session.
+    A dry run can't undo what those do, so the rollback is not run at all.
+    Others are a wait for a lock, the dry run time limit, an enum value
+    added in the same run, and a statement that can't run inside a
+    transaction.
+  • "was not tried": the rehearsal stops at the first rollback that fails,
+    can't be checked or is missing. The versions before it are not tried.
+
+This is a warning, never a gate. The dry run still counts as clean and the
+"Deploy" button still works. Read the notes and decide. Quick run and a
+Version Sync dry run check the rollback in the same way.
+
+QUICK RUN
+---------
+Quick run, on the Deploy page, is for a small change you want to write and
+run in one place, without going through Compare or the Script Editor first.
+You pick the connection and the schema, then type the SQL, or describe the
+change and let the AI write it. Add a rollback if you want one. The change is
+saved as the next version of the quick-changes group, or of a group you name.
+
+  • Press "Dry run" first. "Deploy" opens only after a dry run of exactly
+    that SQL has passed. Change the SQL and you dry run again.
+  • The dry run tries the rollback too. The "Dry run passed" card says "The
+    rollback was tried too, and it ran cleanly.", or shows "The rollback
+    failed", "The rollback was not checked" or "The rollback ran with
+    warnings". As on Deploy, this warns and does not stop you.
+  • "Deploy" saves the script to GitHub and runs it. It records a version in
+    the ledger just as Deploy does, so the change shows in Version Sync and
+    can be rolled back later.
+
+Running needs "Apply or revert migrations", and the Target connection must
+allow you (see WHO MAY APPLY below). A role that must ask sees "An Admin runs
+this one" with the button "Save to GitHub and ask an Admin". The request can
+be followed on the Approvals tab.
 
 ROLLING BACK
 ------------
@@ -744,14 +874,30 @@ RETIRING A VERSION
 Deploy runs a script group's versions in order, so a version that fails
 holds back every version after it. If that version should never run, retire
 it. After the failed run, the Run step has a "Retire" button for it, and
-every row under "Pending migrations" has a "Retire…" button too. A reason is
-optional. It is saved in GitHub with the version.
+every row under "Pending migrations" has a "Retire…" button too. The dialog
+names the script and the version. A reason is optional and may be up to 500
+characters. It is saved in GitHub with the version. Characters nobody can
+see are taken out of it first.
 
 Retiring adds one small note beside the version in GitHub, named like
 v1.2.0.retired.md. The SQL and its rollback stay, and the number stays
 taken. Deploy stops offering the version to every database, so the next
 version can run, and the timeline marks it "Retired". A database that
 already ran it keeps it and can still roll it back.
+
+The page marks the version retired at once and then reads the list from
+GitHub again. If that read fails, the version is still retired. A message
+says the list may be out of date and offers "Try again".
+
+Hiding the version is not the only guard. The server itself refuses to run a
+retired version, in a dry run and in a real run, from Deploy, Quick run or
+Version Sync. It says the version is retired and that nothing was run.
+Version Sync marks such a version "Retired" and gives it no "Run" button.
+The server can only check this when the GitHub registry is set up and can be
+read. Without that, the check is skipped and the run goes on.
+
+Only a plain version number can be retired, such as 1.2.0. Anything else is
+refused with a message.
 
 Retiring needs "Retire a saved version so Deploy stops offering it" (out of
 the box, Admin only). To bring a version back, delete its .retired.md note
@@ -1285,6 +1431,30 @@ A version that fails holds back the versions after it
   • The object keeps its owner, and the next comparison shows it again
   • To move it, run the version as a superuser, or as a login that may act
     as the new owner
+
+"PostgreSQL warned: Sequence ... was not tied to column ..."
+-----------------------------------------------------------
+  • Only the owner of a sequence may tie it to a column, so the script
+    skipped that one step and ran the rest
+  • The column still reads the sequence. Only the link that removes the
+    sequence together with its column is missing
+  • To tie it, run the version as the sequence's owner or a superuser
+
+"Notes on this migration" says "Sequence ... is kept"
+-----------------------------------------------------
+  • The changed column no longer reads that sequence, but a table or column
+    the script leaves in place still does
+  • Dropping it would be refused and stop the whole deploy, so the script
+    keeps it
+  • Remove it yourself once nothing reads it
+
+"Notes on this migration" says something "is renamed to ..._old"
+------------------------------------------------------------------
+  • The source gives that name to something new, but safe mode keeps the old
+    table, key, index or sequence that has it
+  • The old one is renamed to free the name, and its rows stay
+  • The rollback renames it back
+  • Turn on allow data loss to drop it instead
 
 "Drift detected" but I didn't change anything
 ----------------------------------------------

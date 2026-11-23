@@ -218,6 +218,26 @@ describe("the panel that Change opens", () => {
     expect(list("Connections")).toBeInTheDocument();
   });
 
+  it("does not step back while Backspace is held down, only on a fresh press (U6)", () => {
+    show();
+    fireEvent.click(changeButton());
+    const search = screen.getByLabelText("Search schemas");
+    fireEvent.change(search, { target: { value: "p" } });
+
+    // The press that empties the box: the box still had text when it began.
+    fireEvent.keyDown(search, { key: "Backspace" });
+    fireEvent.change(search, { target: { value: "" } });
+    // The key is still down, so the browser repeats it on the empty box.
+    fireEvent.keyDown(search, { key: "Backspace", repeat: true });
+    fireEvent.keyDown(search, { key: "Backspace", repeat: true });
+    expect(list("Schemas")).toBeInTheDocument();
+
+    // Let go and press again: that is a fresh press on an empty box.
+    fireEvent.keyUp(search, { key: "Backspace" });
+    fireEvent.keyDown(search, { key: "Backspace" });
+    expect(list("Connections")).toBeInTheDocument();
+  });
+
   it("walks the rows with the arrow keys and comes back up to the search box", () => {
     show();
     fireEvent.click(changeButton());

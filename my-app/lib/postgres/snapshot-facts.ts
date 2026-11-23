@@ -100,12 +100,36 @@ export function sequenceOwnerTable(
 }
 
 /**
+ * The sequence a `nextval('name'::regclass)` default reads, or null when the
+ * default is not one.
+ *
+ * Defaults are already schema-stripped, so the name is relative to the
+ * snapshot's schema. PostgreSQL writes the name as an identifier inside a
+ * string: quoted only when it needs quotes, with a quote in the name doubled,
+ * and then every apostrophe doubled again for the string. A table called
+ * o'neil gives `nextval('"o''neil_id_seq"'::regclass)`. Both layers are undone
+ * here. Reading only up to the first apostrophe missed that sequence, so its
+ * serial column was not seen as one.
+ */
+export function sequenceReadByDefault(columnDefault: string | null): string | null {
+  const match = /^\s*nextval\s*\(\s*'((?:[^']|'')+)'/i.exec(columnDefault ?? "");
+  if (!match) return null;
+  const written = match[1].replace(/''/g, "'");
+  const parts = identifierParts(written);
+  if (parts !== null && parts.length === 1) return parts[0];
+  // A name in another schema, or one that could not be read: as written.
+  return written.replace(/^"([\s\S]*)"$/, "$1");
+}
+
+/**
  * A grant on single columns is kept in the same list as the table's own
  * grants, written the way GRANT itself takes it: SELECT (email). This reads
  * the column back out of such an entry, or null for a whole-table privilege.
  */
 export function columnOfPrivilege(privilege: string): string | null {
-  const match = /^[A-Z]+ \((.+)\)$/.exec(privilege);
+  // [\s\S] and not a dot: a column name may hold a line break, and a dot stops
+  // at one. Such a grant was then read as a whole-table privilege.
+  const match = /^[A-Z]+ \(([\s\S]+)\)$/.exec(privilege);
   if (!match) return null;
   const quoted = match[1];
   // quote_ident wrote it, so a quoted name doubles its own quotes.

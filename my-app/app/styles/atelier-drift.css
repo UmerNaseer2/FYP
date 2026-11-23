@@ -264,13 +264,21 @@ a.dr-row:hover { background: var(--surface-2); }
 .dr-stop__btn:not([disabled]):hover svg, .dr-stop__btn:focus-visible svg { color: var(--drift); transform: rotate(-10deg) scale(1.1); }
 .dr-stop__btn:not([disabled]):active { transform: scale(.97); }
 .dr-stop__btn[disabled] { cursor: not-allowed; color: var(--text-3); opacity: .7; }
+/* Busy is not refused: the request is on its way, so it keeps its ink. */
+.dr-stop__btn[aria-busy="true"] { cursor: progress; color: var(--text-2); opacity: 1; }
+.dr-stop__spin { flex: none; width: 14px; height: 14px; margin: 0 1px; }
 .dr-stop__note { flex: 1 1 180px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--text-3); }
 .dr-stop__error {
   flex-basis: 100%; display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0;
   font-size: 12.5px; line-height: 18px; color: var(--break);
-  animation: dr-stop-in var(--dur-2) var(--ease-out);
 }
 .dr-stop__error svg { flex: none; margin-top: 2px; }
+/* The error is plain to see as it stands. The fade in is an extra, asked for
+   only where motion is welcome, so a page whose animations never run still
+   shows the words. */
+@media (prefers-reduced-motion: no-preference) {
+  .dr-stop__error { animation: dr-stop-in var(--dur-2) var(--ease-out); }
+}
 @keyframes dr-stop-in { from { opacity: 0; transform: translateY(-3px); } }
 .dr-section__head {
   display: flex;
@@ -325,6 +333,9 @@ a.dr-row:hover { background: var(--surface-2); }
 
 /* ── Empty and loading ────────────────────────────────────────────────── */
 .dr-empty { padding: 0; overflow: hidden; min-height: 300px; display: grid; }
+/* With Stop tracking at its foot: the message keeps the room, the row sits under it. */
+.dr-empty--stop { grid-template-rows: 1fr auto; }
+.dr-empty__stop { min-width: 0; padding: 0 20px 12px; }
 /* A read that failed: a heading and an error notice with its next step. */
 .dr-failed { padding: 20px; display: grid; gap: 12px; align-content: start; }
 .dr-failed > * { min-width: 0; }
@@ -362,7 +373,6 @@ a.dr-row:hover { background: var(--surface-2); }
   .dr-row { transition: none; }
   .dr-stop__btn, .dr-stop__btn svg { transition: none; }
   .dr-stop__btn:not([disabled]):hover svg, .dr-stop__btn:focus-visible svg, .dr-stop__btn:not([disabled]):active { transform: none; }
-  .dr-stop__error { animation: none; }
 }
 
 @media print {

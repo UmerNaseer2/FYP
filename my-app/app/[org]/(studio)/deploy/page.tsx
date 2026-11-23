@@ -85,6 +85,7 @@ import {
   retiredNote,
   warningCount,
   readRollbackCheck,
+  summarizeRollbackChecks,
 } from "./helpers";
 import {
   BEFORE_FIRST,
@@ -387,13 +388,17 @@ function DeployBody() {
   // it is holding, a green tick over "Deploy failed" reads as the opposite of
   // what happened. It is mounted only while it is on screen, so the aria-live
   // announcement fires once per run instead of sitting invisible in the DOM.
-  const [toast, setToast] = useState<{ kind: "ok" | "bad"; msg: string } | null>(null);
+  //
+  // A toast may carry one action, such as "Try again". It then stays up long
+  // enough to be read and pressed.
+  type ToastAction = { label: string; run: () => void };
+  const [toast, setToast] = useState<{ kind: "ok" | "bad"; msg: string; action?: ToastAction } | null>(null);
   const toastTimer = useRef<number | null>(null);
 
-  function showToast(msg: string, kind: "ok" | "bad" = "ok") {
-    setToast({ kind, msg });
+  function showToast(msg: string, kind: "ok" | "bad" = "ok", action?: ToastAction) {
+    setToast({ kind, msg, ...(action ? { action } : {}) });
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 1900);
+    toastTimer.current = window.setTimeout(() => setToast(null), action ? 15000 : 1900);
   }
 
   // ── Load connections + GitHub scripts on mount ───────────────────────────
@@ -1373,7 +1378,9 @@ function DeployBody() {
   const inRunKeys = new Set(scriptsUpToTarget.map((s) => scriptKey(s)));
 
   // ── Data loaders ─────────────────────────────────────────────────────────
-  async function handlePull() {
+  // Resolves true when the list was read, so a caller can say whether the
+  // page now shows the registry as it is.
+  async function handlePull(): Promise<boolean> {
     setPullLoading(true);
     setPullError(null);
     setGithubMissing(false);
@@ -1389,6 +1396,7 @@ function DeployBody() {
       if (!res.ok || !data.scripts) {
         setPullError(data.error ?? "Could not fetch scripts from GitHub.");
         setGithubMissing(data.code === "github_unconfigured");
+        return false;
       } else {
         setGithubScripts(data.scripts);
         // The parts of the registry the pull could not read. Only strings are
@@ -1398,9 +1406,11 @@ function DeployBody() {
             ? data.warnings.filter((warning): warning is string => typeof warning === "string")
             : []
         );
+        return true;
       }
     } catch {
       setPullError("Network error fetching scripts from GitHub.");
+      return false;
     } finally {
       setPullLoading(false);
     }
@@ -1994,6 +2004,7 @@ function DeployBody() {
     const unknown = `so it is not known whether ${label} was retired. Try again: if it was, you will be told so.`;
     setRetireBusy(true);
     setRetireError(null);
+    let already = false;
     try {
       const res = await apiFetch("/api/github/retire", {
         method: "POST",
@@ -2017,18 +2028,56 @@ function DeployBody() {
         );
         return;
       }
-      setRetireScript(null);
-      showToast(data.already ? `${label} was already retired.` : `Retired ${label}. Deploy no longer offers it.`);
-      // The pending list, the timeline and the run's default target all come
-      // from the registry and the ledger already read. The database did not
-      // change, so reading the registry again is enough.
-      setStage(1);
-      await handlePull();
+      already = data.already === true;
     } catch {
       setRetireError(`The connection dropped, ${unknown}`);
+      return;
     } finally {
+      // The retire call has answered, so the dialog is free again. Reading
+      // the list afterwards is its own step and must not hold the button.
       setRetireBusy(false);
     }
+
+    // Retired. The version leaves the list on this page at once, marked the
+    // way the pull marks it, so the screen never keeps offering a version the
+    // toast says is gone, even when the list cannot be read again.
+    setRetireScript(null);
+    setGithubScripts((current) =>
+      current
+        ? current.map((s) =>
+            s.database_name === script.database_name &&
+            s.schema_name === script.schema_name &&
+            s.script_name === script.script_name &&
+            s.version === script.version
+              ? { ...s, retired: true }
+              : s
+          )
+        : current
+    );
+    const done = already ? `${label} was already retired.` : `Retired ${label}. Deploy no longer offers it.`;
+    showToast(done);
+    // The pending list, the timeline and the run's default target all come
+    // from the registry and the ledger already read. The database did not
+    // change, so reading the registry again is enough.
+    setStage(1);
+    await pullAfterRetire(label);
+  }
+
+  // Reads the registry again after a retire. When that fails the version is
+  // still retired, so the toast says so and offers to read the list again.
+  async function pullAfterRetire(label: string) {
+    if (await handlePull()) return;
+    showToast(
+      `${label} is retired, but the list could not be read again from GitHub. It may be out of date.`,
+      "bad",
+      {
+        label: "Try again",
+        run: () => {
+          setToast(null);
+          void pullAfterRetire(label);
+        },
+      }
+    );
   }
 
   // ── Picking the run ──────────────────────────────────────────────────────
@@ -2316,7 +2365,14 @@ function DeployBody() {
 
     // A rollback that failed when the dry run tried it. A warning: the dry
     // run is still clean, but the toast must not read as "all good".
-    const rollbackBroken = dryRun && batch.some((script) => readRollbackCheck(outcomeOf(script)).rollbackCheck === "failed");
+    const rollbackChecks = dryRun ? summarizeRollbackChecks(batch.map((script) => readRollbackCheck(outcomeOf(script)))) : null;
+    const rollbackBroken = Boolean(rollbackChecks?.broken);
+    // Not failed, but not seen to work either: said in the toast too.
+    const rollbackToRead = rollbackChecks?.unchecked
+      ? " · a rollback was not checked, see the rows"
+      : rollbackChecks?.warned
+        ? " · a rollback ran with warnings, see the rows"
+        : "";
 
     if (failure && limited) {
       showToast("A dry run can't rehearse this run. Nothing was written", "bad");
@@ -2344,7 +2400,7 @@ function DeployBody() {
     } else if (dryRun) {
       showToast(
         `Dry run clean · ${batch.length} migration${batch.length === 1 ? "" : "s"} rehearsed${warned("the rows")}` +
-          (rollbackBroken ? " · a rollback failed, see the rows" : "")
+          (rollbackBroken ? " · a rollback failed, see the rows" : rollbackToRead)
       );
     } else {
       setStage(3);
@@ -3105,6 +3161,12 @@ function DeployBody() {
         <div className="toast show" role="status" aria-live="polite">
           {toast.kind === "ok" ? <CheckIcon size={14} /> : <AlertTriangleIcon size={14} />}
           <span>{toast.msg}</span>
+          {toast.action && (
+            // The toast itself lets clicks through, so the button asks for them.
+            <button type="button" className="toast__action" onClick={toast.action.run}>
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>

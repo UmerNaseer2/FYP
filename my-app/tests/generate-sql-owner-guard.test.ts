@@ -53,7 +53,7 @@ describe("an owner change the login may not make", () => {
         "DO $guard$",
         "BEGIN",
         '  ALTER TABLE "orders" OWNER TO "app_owner";',
-        "EXCEPTION WHEN insufficient_privilege THEN",
+        "EXCEPTION WHEN insufficient_privilege OR feature_not_supported OR object_not_in_prerequisite_state THEN",
         "  RAISE WARNING 'The owner of % was not changed: %', 'table orders', SQLERRM;",
         "END",
         "$guard$;",

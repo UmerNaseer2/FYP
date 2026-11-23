@@ -700,6 +700,12 @@ button.flink { background:none; border:0; padding:0; font:inherit; }
          /* As wide as its text, but never past the screen edges (centred with left:50%, a phone would otherwise squeeze it into half the width). */
          width:max-content; max-width:calc(100vw - 32px); }
 .toast.show { opacity:1; transform: translateX(-50%) translateY(0); }
+/* A button inside a toast ("Try again"). The toast lets clicks through, so the button asks for them. */
+.toast__action { pointer-events:auto; flex:none; background:none; border:0; padding:2px 4px; margin:-2px -4px -2px 2px;
+                 border-radius:6px; color:inherit; font:inherit; font-weight:600; text-decoration:underline;
+                 text-underline-offset:2px; cursor:pointer; transition: background-color .15s ease; }
+.toast__action:hover { background: color-mix(in oklab, currentColor 14%, transparent); }
+.toast__action:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 
 /* tiny pulse on a freshly-tested row */
 @keyframes flash { 0%{background: color-mix(in oklab, var(--sync) 20%, transparent);} 100%{ background: transparent;} }

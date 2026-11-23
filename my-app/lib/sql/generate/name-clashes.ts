@@ -40,6 +40,20 @@
 //   an identity or serial column: parked, and its drop further down uses the
 //   parked name.
 //
+// Tables, views, indexes, sequences and composite types all share one set of
+// names, and a table or view also has a type of its own name. So the same goes
+// for any of them: a new table can need the name of an old index, a new key
+// the name of an old table. Whatever goes away and holds a name something new
+// needs is renamed first, and its drop further down uses the new name. A table
+// the script drops is renamed like the rest, rows and all, so safe mode (which
+// keeps it) and the full script (which drops it) both leave the name free.
+//
+// Safe mode keeps the old tables and columns, so some of these renames stay.
+// The list of them goes to the rollback, which renames each one back: see
+// ParkedName and restoreNameStatement. For the same reason safe mode never
+// takes a sequence away from a table it keeps. It moves the old sequence aside
+// and makes a new one.
+//
 // A sequence of its own that the source ties to a new column is not in the
 // way: the column takes it over, so the script keeps it instead of dropping
 // it. Wherever an old sequence lives on like this, its bounds are brought in
@@ -50,6 +64,9 @@ import type { ConstraintSnapshot, SchemaSnapshot, SequenceSnapshot, TableSnapsho
 import { sequenceOwnerTable } from "../../postgres/snapshot-facts";
 import { q } from "./basics";
 import { nonFkConstraints } from "./column-changes";
+import { dropTypeStatement } from "./custom-types";
+import { dropIndexMakingRoomStatement, dropIndexStatement } from "./indexes";
+import { dropViewStatement } from "./views";
 import type { SequencePlan } from "./columns";
 import { usesSerialShorthand } from "./columns";
 import { ownedSequenceRenamePairs } from "./alter-helpers";
@@ -57,6 +74,26 @@ import { sequencesTiedToColumns } from "./object-phase-types";
 import { alterSequenceStatement, nextvalSequenceName } from "./sequences";
 import { literal, objectStatement, onlyIfPresent, ownedSequenceQuery, tableIndexQuery } from "./statement-helpers";
 import type { SqlStatement } from "./types";
+
+/**
+ * One thing the script moved to a parked name. Safe mode leaves some of them
+ * in place under that name, and the rollback then has to move them back.
+ */
+export type ParkedName = {
+  kind: "table" | "index" | "sequence" | "looseSequence" | "view" | "matview" | "type";
+  /** For an index or a tied sequence: the table it sits on, by its name in the target. */
+  tableName?: string;
+  /** For a tied sequence: its column, when the script drops only that column. */
+  columnName?: string | null;
+  from: string;
+  to: string;
+  /**
+   * The statement further down that drops it under its parked name. Not set
+   * when it goes with its table. It stays when safe mode holds that statement
+   * back.
+   */
+  dropSql?: string;
+};
 
 export type NameClashPlan = {
   /** The moves. They run before the table renames and before anything is created. */
@@ -75,6 +112,16 @@ export type NameClashPlan = {
   parkedDrops: Map<string, string>;
   /** Sequences of their own that a new column takes over, so the script keeps them. */
   adoptedSequences: Set<string>;
+  /** Tables the script drops, mapped to the name they were moved to first. Their drop uses it. */
+  parkedTables: Map<string, string>;
+  /** The drop of a view, type or index as it is written elsewhere, mapped to the same drop under the parked name. */
+  parkedDropSql: Map<string, string>;
+  /** Everything moved to a parked name that safe mode may leave in place. */
+  parked: ParkedName[];
+  /** How many of `statements` safe mode holds back. */
+  heldBack: number;
+  /** Sequences safe mode leaves tied to a table or column it keeps. No statement may untie them. */
+  staysTied: Set<string>;
   warnings: string[];
 };
 
@@ -269,7 +316,74 @@ function untieSequenceStatement(tableName: string, name: string, columnName: str
   });
 }
 
+/** The schema the script runs in, as a pg_namespace oid. */
+const THIS_SCHEMA = "(SELECT oid FROM pg_namespace WHERE nspname = current_schema())";
+
+/** True while no table, view, index, sequence or type has `name`. */
+function nameIsFree(name: string): string {
+  return (
+    `to_regclass(${literal(q(name))}) IS NULL AND NOT EXISTS (SELECT 1 FROM pg_type f ` +
+    `WHERE f.typname = ${literal(name)} AND f.typnamespace = ${THIS_SCHEMA})`
+  );
+}
+
+/** Rename a table, a view or a materialized view, only while it is still that kind of thing. */
+function renameRelationStatement(
+  kind: "table" | "view" | "matview",
+  from: string,
+  to: string,
+  description: string,
+  severity: ChangeSeverity
+): SqlStatement {
+  const relkinds = kind === "table" ? "'r', 'p'" : kind === "view" ? "'v'" : "'m'";
+  const keyword = kind === "table" ? "TABLE" : kind === "view" ? "VIEW" : "MATERIALIZED VIEW";
+  return objectStatement({
+    // On a second run of the same script the old name may already belong to
+    // the new thing, which must stay as it is. Skipped, not failed, if the new
+    // name has been taken by then.
+    sql: onlyIfPresent(
+      `SELECT 1 FROM pg_class c WHERE c.oid = to_regclass(${literal(q(from))}) ` +
+        `AND c.relkind IN (${relkinds}) AND ${nameIsFree(to)}`,
+      `ALTER ${keyword} ${q(from)} RENAME TO ${q(to)};`
+    ),
+    description,
+    kind: "RENAME_TABLE",
+    severity,
+    tableName: from,
+  });
+}
+
+/** Rename an enum, a domain, a range or a composite type. Never the type a table or view has of its own. */
+function renameTypeStatement(from: string, to: string, description: string): SqlStatement {
+  return objectStatement({
+    sql: onlyIfPresent(
+      `SELECT 1 FROM pg_type t WHERE t.typname = ${literal(from)} AND t.typnamespace = ${THIS_SCHEMA} ` +
+        `AND (t.typrelid = 0 OR EXISTS (SELECT 1 FROM pg_class c WHERE c.oid = t.typrelid AND c.relkind = 'c')) ` +
+        `AND ${nameIsFree(to)}`,
+      `ALTER TYPE ${q(from)} RENAME TO ${q(to)};`
+    ),
+    description,
+    kind: "ALTER_TYPE",
+    severity: "info",
+    tableName: from,
+  });
+}
+
+/** The drop of a sequence of its own, the way object-phases.ts writes it. */
+function dropSequenceSql(name: string): string {
+  return `DROP SEQUENCE IF EXISTS ${q(name)};`;
+}
+
 function parkLooseSequenceStatement(from: string, to: string, newOwner: string): SqlStatement {
+  return renameLooseSequenceStatement(
+    from,
+    to,
+    `Rename sequence "${from}" to "${to}" (the source gives the name to ${newOwner}, ` +
+      `and the old sequence is dropped further down)`
+  );
+}
+
+function renameLooseSequenceStatement(from: string, to: string, description: string): SqlStatement {
   return objectStatement({
     // Only while it is still a sequence of its own. On a second run of the same
     // script the name already belongs to the new column's sequence, which must
@@ -281,9 +395,7 @@ function parkLooseSequenceStatement(from: string, to: string, newOwner: string):
         `AND to_regclass(${literal(q(to))}) IS NULL`,
       `ALTER SEQUENCE ${q(from)} RENAME TO ${q(to)};`
     ),
-    description:
-      `Rename sequence "${from}" to "${to}" (the source gives the name to ${newOwner}, ` +
-      `and the old sequence is dropped further down)`,
+    description,
     kind: "ALTER_SEQUENCE",
     severity: "info",
     tableName: from,
@@ -291,11 +403,43 @@ function parkLooseSequenceStatement(from: string, to: string, newOwner: string):
 }
 
 /**
+ * The statement that gives something safe mode kept its own name back. For the
+ * rollback of a safe mode run: see ParkedName. Skipped, not failed, when the
+ * thing is not there under its parked name or its own name is still taken.
+ */
+export function restoreNameStatement(parked: ParkedName): SqlStatement {
+  const { from, to } = parked;
+  const why = "safe mode kept it, and this is the name it had before the migration";
+  switch (parked.kind) {
+    case "index":
+      return renameIndexStatement(parked.tableName ?? "", to, from, why, "info");
+    case "sequence":
+      return parkSequenceStatement(parked.tableName ?? "", to, from, why, "info", parked.columnName ?? null);
+    case "looseSequence":
+      return renameLooseSequenceStatement(to, from, `Rename sequence "${to}" back to "${from}" (${why})`);
+    case "type":
+      return renameTypeStatement(to, from, `Rename type "${to}" back to "${from}" (${why})`);
+    default: {
+      const noun = parked.kind === "table" ? "table" : parked.kind === "view" ? "view" : "materialized view";
+      return renameRelationStatement(parked.kind, to, from, `Rename ${noun} "${to}" back to "${from}" (${why})`, "info");
+    }
+  }
+}
+
+/**
  * The moves that free every name the script needs while the target still has
  * it on something else. See the top of this file. It also takes an identity
  * column's own sequence name back out of `plan` when that name stays taken.
  */
-export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, plan: SequencePlan): NameClashPlan {
+export function freeReusedNames(
+  report: CompareReport,
+  allowDataLoss: boolean,
+  plan: SequencePlan,
+  // What a safe mode run left under a parked name, when this script is the
+  // rollback of that run. Their own names are freed like any other name the
+  // script needs, and their parked names are not handed out again.
+  restoring: ParkedName[] = []
+): NameClashPlan {
   const result: NameClashPlan = {
     statements: [],
     parkedKeys: new Map(),
@@ -303,10 +447,64 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
     parkedSequences: new Set(),
     parkedDrops: new Map(),
     adoptedSequences: new Set(),
+    parkedTables: new Map(),
+    parkedDropSql: new Map(),
+    parked: [],
+    heldBack: 0,
+    staysTied: new Set(),
     warnings: [],
   };
   const { early, late } = namesTheScriptCreates(report);
-  const wanterOf = (name: string) => early.get(name) ?? late.get(name);
+  // Who else needs a name, in words. `first` names are made or renamed before
+  // the tables change: new tables, the new names of renamed tables, new
+  // sequences and composite types, and the names a rollback gives back. `last`
+  // names are views and their indexes, made after every drop. `rowTypes` are
+  // the names that come with a type: tables and views. `otherTypes` are new
+  // enums, domains and ranges, which only clash with those.
+  const first = new Map<string, string>();
+  const last = new Map<string, string>();
+  const rowTypes = new Map<string, string>();
+  const otherTypes = new Map<string, string>();
+  for (const table of report.tablesOnlyInA) {
+    first.set(table.name, `the new table "${table.name}"`);
+    rowTypes.set(table.name, `the new table "${table.name}"`);
+  }
+  for (const match of report.matchedTables) {
+    if (match.exact) continue;
+    first.set(match.left.name, `the table renamed to "${match.left.name}"`);
+    rowTypes.set(match.left.name, `the table renamed to "${match.left.name}"`);
+  }
+  for (const diff of report.objectDiffs) {
+    if (diff.status !== "onlyA") continue;
+    if (diff.kind === "SEQUENCE") first.set(diff.name, `the new sequence "${diff.name}"`);
+    else if (diff.kind === "COMPOSITE TYPE") first.set(diff.name, `the new type "${diff.name}"`);
+    else if (diff.kind === "ENUM" || diff.kind === "DOMAIN" || diff.kind === "RANGE TYPE") {
+      otherTypes.set(diff.name, `the new type "${diff.name}"`);
+    } else if (diff.kind === "VIEW" || diff.kind === "MATERIALIZED VIEW") {
+      const wanter = `the new view "${diff.name}"`;
+      last.set(diff.name, wanter);
+      rowTypes.set(diff.name, wanter);
+      for (const index of report.left.views?.find((view) => view.name === diff.name)?.indexes ?? []) {
+        last.set(index.name, wanter);
+      }
+    }
+  }
+  // The sequence behind a new serial or identity column counts too.
+  const sequencesInTarget = new Set((report.right.sequences ?? []).map((sequence) => sequence.name));
+  for (const sequence of report.left.sequences ?? []) {
+    if (sequencesInTarget.has(sequence.name) || first.has(sequence.name)) continue;
+    first.set(sequence.name, `the new sequence "${sequence.name}"`);
+  }
+  const restoringNames = new Set(restoring.map((parked) => parked.from));
+  for (const parked of restoring) {
+    const wanter = `"${parked.from}", which safe mode kept as "${parked.to}"`;
+    first.set(parked.from, wanter);
+    if (parked.kind === "table" || parked.kind === "view" || parked.kind === "matview") rowTypes.set(parked.from, wanter);
+  }
+  const quoted = (name: string | undefined) => (name === undefined ? undefined : `"${name}"`);
+  /** Whoever needs a relation name, in words for a description. */
+  const wanterOf = (name: string) =>
+    quoted(early.get(name) ?? late.get(name)) ?? first.get(name) ?? last.get(name);
 
   // A parked name must be new to both sides, so it can neither collide now nor
   // with anything the script creates later.
@@ -321,6 +519,11 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
   // sequence names at the end.
   const relations = new Set<string>();
   addRelationNamesIn(report.right, relations);
+  for (const parked of restoring) {
+    taken.add(parked.to);
+    inTarget.add(parked.to);
+    relations.add(parked.to);
+  }
 
   const move = (statement: SqlStatement, from: string, to: string) => {
     result.statements.push(statement);
@@ -340,12 +543,13 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
       if (dropping.has(name)) {
         // A table drops its own keys before it adds any, and plain indexes are
         // made after every drop, so only a key another table adds needs the
-        // name this early.
-        const wanter = early.get(name);
-        if (wanter === undefined || wanter === match.left.name) continue;
+        // name this early. So does anything made before the tables change.
+        const other = early.get(name);
+        const wanter = other !== undefined && other !== match.left.name ? quoted(other) : first.get(name);
+        if (wanter === undefined) continue;
         const parked = parkingName(name, taken);
         move(
-          renameIndexStatement(tableName, name, parked, `it is dropped further down, and "${wanter}" needs the name first`, "info"),
+          renameIndexStatement(tableName, name, parked, `it is dropped further down, and ${wanter} needs the name first`, "info"),
           name,
           parked
         );
@@ -369,13 +573,62 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
           tableName,
           name,
           to,
-          `${to === sourceName ? "its name in the source" : "a free name"}, so "${wanter}" can have "${name}"`,
+          `${to === sourceName ? "its name in the source" : "a free name"}, so ${wanter} can have "${name}"`,
           // The key stays, under a new name. Code that names it, as
           // ON CONFLICT ON CONSTRAINT does, has to follow.
           "breaking"
         ),
         name,
         to
+      );
+    }
+    // A plain index the script drops goes after the table changes: too late
+    // for a name that something made before them needs.
+    for (const diff of match.objectDiffs) {
+      if (diff.kind !== "INDEX" || diff.status !== "onlyB") continue;
+      const index = match.right.indexes?.find((candidate) => candidate.name === diff.name);
+      const wanter = first.get(diff.name);
+      if (!index || wanter === undefined) continue;
+      const parked = parkingName(diff.name, taken);
+      move(
+        renameIndexStatement(tableName, diff.name, parked, `it is dropped further down, and ${wanter} needs the name first`, "info"),
+        diff.name,
+        parked
+      );
+      const moved = { ...index, name: parked };
+      for (const drop of [dropIndexStatement, dropIndexMakingRoomStatement]) {
+        result.parkedDropSql.set(drop(index, match.left.name).sql, drop(moved, match.left.name).sql);
+      }
+    }
+  }
+
+  // Tables the script drops that have a name something new needs. Renamed
+  // after everything else here, because the other renames find their table by
+  // its old name.
+  const tableParks: SqlStatement[] = [];
+  for (const table of report.tablesOnlyInB) {
+    const wanter = wanterOf(table.name) ?? otherTypes.get(table.name);
+    if (wanter === undefined) continue;
+    const parked = parkingName(table.name, taken);
+    tableParks.push(
+      renameRelationStatement(
+        "table",
+        table.name,
+        parked,
+        `Rename table "${table.name}" to "${parked}" ("${table.name}" is not in the source, and ${wanter} needs the name)`,
+        allowDataLoss ? "info" : "breaking"
+      )
+    );
+    for (const names of [inTarget, relations]) {
+      names.delete(table.name);
+      names.add(parked);
+    }
+    result.parkedTables.set(table.name, parked);
+    result.parked.push({ kind: "table", from: table.name, to: parked });
+    if (!allowDataLoss) {
+      result.warnings.push(
+        `"${table.name}" is not in the source, but safe mode keeps it, so it is renamed to ` +
+          `"${parked}" to free the name for ${wanter}. Its rows stay.`
       );
     }
   }
@@ -396,19 +649,89 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
           table.name,
           name,
           parked,
-          `"${table.name}" is not in the source, and "${wanter}" needs the name`,
+          `"${table.name}" is not in the source, and ${wanter} needs the name`,
           allowDataLoss ? "info" : "breaking"
         ),
         name,
         parked
       );
+      result.parked.push({ kind: "index", tableName: table.name, from: name, to: parked });
       if (!allowDataLoss) {
         result.warnings.push(
           `"${table.name}" is not in the source, but safe mode keeps it, so its "${name}" is ` +
-            `renamed to "${parked}" to free the name for "${wanter}".`
+            `renamed to "${parked}" to free the name for ${wanter}.`
         );
       }
     }
+  }
+
+  // Views the script drops and does not make again, and their indexes. A plain
+  // view is gone early, but not before the new sequences and types are made,
+  // and safe mode keeps a materialized view where it is.
+  for (const diff of report.objectDiffs) {
+    if (diff.status !== "onlyB" || (diff.kind !== "VIEW" && diff.kind !== "MATERIALIZED VIEW")) continue;
+    const view = report.right.views?.find((candidate) => candidate.name === diff.name);
+    if (!view) continue;
+    const kind = view.materialized ? "matview" : "view";
+    const noun = view.materialized ? "materialized view" : "view";
+    const wanter = wanterOf(view.name) ?? otherTypes.get(view.name);
+    const parkedView = wanter === undefined ? null : parkingName(view.name, taken);
+    const dropSql = dropViewStatement({ ...view, name: parkedView ?? view.name }, "").sql;
+    for (const index of view.indexes ?? []) {
+      const indexWanter = wanterOf(index.name);
+      if (indexWanter === undefined) continue;
+      const parked = parkingName(index.name, taken);
+      move(
+        renameIndexStatement(
+          view.name,
+          index.name,
+          parked,
+          `"${view.name}" is not in the source, and ${indexWanter} needs the name`,
+          "info"
+        ),
+        index.name,
+        parked
+      );
+      result.parked.push({ kind: "index", tableName: view.name, from: index.name, to: parked, dropSql });
+    }
+    if (wanter === undefined || parkedView === null) continue;
+    move(
+      renameRelationStatement(
+        kind,
+        view.name,
+        parkedView,
+        `Rename ${noun} "${view.name}" to "${parkedView}" (it is dropped further down, and ${wanter} needs the name first)`,
+        "info"
+      ),
+      view.name,
+      parkedView
+    );
+    result.parkedDropSql.set(dropViewStatement(view, "").sql, dropSql);
+    result.parked.push({ kind, from: view.name, to: parkedView, dropSql });
+  }
+
+  // Types the script drops. An enum, a domain or a range only shares its name
+  // with tables and views. A composite type shares it with everything.
+  for (const diff of report.objectDiffs) {
+    if (diff.status !== "onlyB") continue;
+    const composite = diff.kind === "COMPOSITE TYPE";
+    if (!composite && diff.kind !== "ENUM" && diff.kind !== "DOMAIN" && diff.kind !== "RANGE TYPE") continue;
+    const type = report.right.types?.find((candidate) => candidate.name === diff.name);
+    const wanter = rowTypes.get(diff.name) ?? (composite ? wanterOf(diff.name) : undefined);
+    if (!type || wanter === undefined) continue;
+    const parked = parkingName(type.name, taken);
+    move(
+      renameTypeStatement(
+        type.name,
+        parked,
+        `Rename type "${type.name}" to "${parked}" (it is dropped further down, and ${wanter} needs the name first)`
+      ),
+      type.name,
+      parked
+    );
+    const dropSql = dropTypeStatement({ ...type, name: parked }).sql;
+    result.parkedDropSql.set(dropTypeStatement(type).sql, dropSql);
+    result.parked.push({ kind: "type", from: type.name, to: parked, dropSql });
   }
 
   // Sequences of tables the script drops, or of columns it drops from tables
@@ -431,7 +754,33 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
     // Set when the holder is one column the script drops: its table stays.
     const droppedColumn = keptTable ? held.ownedByColumn : null;
     const wanted = sourceSequences.find((sequence) => sequence.name === held.name);
-    if (!wanted) continue;
+    if (!wanted) {
+      // No sequence in the source has the name, but something else there may.
+      const wanter = wanterOf(held.name);
+      if (wanter === undefined) continue;
+      const parked = parkingName(held.name, taken);
+      const label = holderLabel(holder.name, droppedColumn);
+      move(
+        parkSequenceStatement(
+          holder.name,
+          held.name,
+          parked,
+          `${label} is not in the source, and ${wanter} needs the name`,
+          allowDataLoss ? "info" : "breaking",
+          droppedColumn
+        ),
+        held.name,
+        parked
+      );
+      result.parked.push({ kind: "sequence", tableName: holder.name, columnName: droppedColumn, from: held.name, to: parked });
+      if (!allowDataLoss) {
+        result.warnings.push(
+          `${label} is not in the source, but safe mode keeps it, so its sequence ` +
+            `"${held.name}" is renamed to "${parked}" to free the name for ${wanter}.`
+        );
+      }
+      continue;
+    }
     // Something else in the target reads it too.
     const readByAnother = report.right.tables.some((other) =>
       other.columns.some(
@@ -490,11 +839,31 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
         if (action === null) action = "untie";
         else if (readByAnother) continue;
       }
+      // Safe mode keeps the old table or column, and its rows still need the
+      // sequence. So the new column does not take it over: the old one moves
+      // aside, still tied to where it is, and the new column gets a new one.
+      // The rollback of a safe mode run does the same on its way back, so the
+      // name is free for the sequence it renames back.
+      if ((!allowDataLoss || restoringNames.has(held.name)) && !readByAnother && action !== "free") action = "park";
     }
     if (action === null || action === "untie") {
-      if (action === "untie") result.statements.push(untieSequenceStatement(holder.name, held.name, droppedColumn));
+      const changes: SqlStatement[] = [];
+      if (action === "untie") changes.push(untieSequenceStatement(holder.name, held.name, droppedColumn));
       // It lives on as the source's sequence, so it takes the source's bounds.
-      if (!sameSequenceOptions(held, wanted)) result.statements.push(alterSequenceStatement(wanted));
+      if (!sameSequenceOptions(held, wanted)) changes.push(alterSequenceStatement(wanted));
+      // Safe mode keeps the old table or column, and the sequence is still
+      // its own. Untying it only makes sense with the drop that is held back,
+      // so it is held back with it, and so are the new bounds.
+      if (!allowDataLoss) result.staysTied.add(held.name);
+      if (!allowDataLoss && changes.length > 0) {
+        for (const change of changes) change.needsArmedDrop = true;
+        result.heldBack += changes.length;
+        result.warnings.push(
+          `Sequence "${held.name}" stays as it is: it belongs to ${holderLabel(holder.name, droppedColumn)}, ` +
+            `which is not in the source but safe mode keeps. Enable "allow data loss" to hand it over.`
+        );
+      }
+      result.statements.push(...changes);
       continue;
     }
     const parked = parkingName(held.name, taken);
@@ -513,6 +882,7 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
       parked
     );
     result.parkedSequences.add(held.name);
+    result.parked.push({ kind: "sequence", tableName: holder.name, columnName: droppedColumn, from: held.name, to: parked });
     if (action === "free") result.freedNames.add(held.name);
     if (!allowDataLoss) {
       result.warnings.push(
@@ -540,7 +910,7 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
     if (!wanted || sequenceOwnerTable(wanted, report.left.schema) !== tableName) continue;
     if (wanted.ownedByColumn !== col.name) continue;
     const held = targetSequences.find((sequence) => sequence.name === name);
-    if (!held || held.ownedByTable !== null) continue;
+    if (!held || held.ownedByTable !== null || restoringNames.has(name)) continue;
     result.adoptedSequences.add(name);
     if (!sameSequenceOptions(held, wanted)) result.statements.push(alterSequenceStatement(wanted));
   }
@@ -572,13 +942,29 @@ export function freeReusedNames(report: CompareReport, allowDataLoss: boolean, p
       ownedSequenceRenamePairs(report, new Set([...result.freedNames, held.name])).some(
         (pair) => pair.to === held.name
       );
-    if (!makesItsOwn && !renamedOnto) continue;
+    if (!makesItsOwn && !renamedOnto && !restoringNames.has(held.name)) continue;
     const parked = parkingName(held.name, taken);
     move(parkLooseSequenceStatement(held.name, parked, `"${ownerName}"."${column.name}"`), held.name, parked);
     result.parkedSequences.add(held.name);
     result.freedNames.add(held.name);
     result.parkedDrops.set(held.name, parked);
+    result.parked.push({ kind: "looseSequence", from: held.name, to: parked, dropSql: dropSequenceSql(parked) });
   }
+
+  // Sequences of their own that the script drops, whose name something that
+  // is not a sequence needs. The drop comes last of all, so they move first.
+  for (const diff of report.objectDiffs) {
+    if (diff.kind !== "SEQUENCE" || diff.status !== "onlyB") continue;
+    if (tied.has(diff.name) || result.adoptedSequences.has(diff.name) || result.parkedDrops.has(diff.name)) continue;
+    const wanter = wanterOf(diff.name);
+    if (wanter === undefined) continue;
+    const parked = parkingName(diff.name, taken);
+    move(parkLooseSequenceStatement(diff.name, parked, wanter), diff.name, parked);
+    result.parkedDrops.set(diff.name, parked);
+    result.parked.push({ kind: "looseSequence", from: diff.name, to: parked, dropSql: dropSequenceSql(parked) });
+  }
+
+  result.statements.push(...tableParks);
 
   // An identity column asks for its source sequence name only when nothing in
   // the target has that name any more. Otherwise PostgreSQL picks its usual one.

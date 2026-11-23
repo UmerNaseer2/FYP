@@ -9,6 +9,7 @@ import {
   extensionElsewhereAsSnapshot,
   extensionUpdateIsForward,
   privilegesForCompare,
+  serialSides,
 } from "../../compare/diff";
 import { sequenceOwnerTable } from "../../postgres/snapshot-facts";
 import { findByName, normalizeType, q } from "./basics";
@@ -42,7 +43,12 @@ import {
   routinesNeededByNewTables,
   tableUsesOfRoutine,
 } from "./routines";
-import { alterSequenceStatement, createSequenceStatement, nextvalSequenceName } from "./sequences";
+import {
+  alterSequenceStatement,
+  createSequenceStatement,
+  nextvalSequenceName,
+  tieSequenceStatements,
+} from "./sequences";
 import { literal, manualNote, objectStatement } from "./statement-helpers";
 import {
   createPolicyStatement,
@@ -62,6 +68,17 @@ import {
   viewsCascadedByColumns,
   viewsReadingColumns,
 } from "./views";
+
+/** Every setting ALTER SEQUENCE writes. See alterSequenceStatement. */
+const SEQUENCE_SETTINGS = [
+  "dataType",
+  "startValue",
+  "increment",
+  "minValue",
+  "maxValue",
+  "cycles",
+  "cacheSize",
+] as const;
 
 export function objectPhases(
   report: CompareReport,
@@ -403,7 +420,15 @@ export function objectPhases(
         );
       } else {
         const source = findByName(report.left.sequences, diff.name);
-        if (source) phases.beforeTables.push(alterSequenceStatement(source));
+        const target = findByName(report.right.sequences, diff.name);
+        // Two sequences can differ only in the column they are tied to
+        // (tiedToTable). The step further down sees to that, and there is no
+        // setting to change here.
+        const sameSettings =
+          source != null &&
+          target != null &&
+          SEQUENCE_SETTINGS.every((setting) => source[setting] === target[setting]);
+        if (source && !sameSettings) phases.beforeTables.push(alterSequenceStatement(source));
       }
       continue;
     }
@@ -993,13 +1018,107 @@ export function objectPhases(
     const full = privilegeStatements(source, null, appliesToSchema, true);
     return [...live, ...full.filter((statement) => !written.has(statement.sql))];
   };
+  // A sequence of its own (CREATE SEQUENCE) that one side ties to a column and
+  // the other side does not, or ties to another column.
+  //
+  // PostgreSQL gives a tied sequence its table's owner and refuses to change
+  // that owner by itself ("cannot change owner of sequence"), so a sequence
+  // the source keeps loose is untied first, before its OWNER TO further down.
+  // One the source ties by hand is tied here at the end, after the table's
+  // own OWNER TO, with the owner alignment the tie needs.
+  for (const wanted of report.left.sequences ?? []) {
+    if (wanted.ownedByTable !== null) continue;
+    if (parkedSequences.has(wanted.name) || adoptedSequences.has(wanted.name)) continue;
+    const held = findByName(report.right.sequences, wanted.name);
+    const heldTable = held
+      ? held.tiedToTable ?? sequenceOwnerTable(held, report.right.schema)
+      : null;
+    const heldColumn = held ? held.tiedToColumn ?? held.ownedByColumn : null;
+    if (wanted.tiedToTable === undefined || wanted.tiedToColumn === undefined) {
+      if (heldTable === null || heldColumn === null) continue;
+      // An identity column's sequence cannot be untied.
+      const holder = findByName(report.right.tables, heldTable)?.columns.find(
+        (column) => column.name === heldColumn
+      );
+      if (holder?.identity) continue;
+      phases.beforeTables.push({
+        sql: `ALTER SEQUENCE IF EXISTS ${q(wanted.name)} OWNED BY NONE;`,
+        description:
+          `Untie sequence "${wanted.name}" from "${heldColumn}" in "${heldTable}": ` +
+          `the source keeps it as a sequence of its own`,
+        kind: "ALTER_SEQUENCE",
+        severity: "safe",
+        tableName: heldTable,
+        destructive: false,
+        untiesSequence: wanted.name,
+      });
+      continue;
+    }
+    const sameTie =
+      held?.tiedToTable === wanted.tiedToTable && held?.tiedToColumn === wanted.tiedToColumn;
+    if (sameTie) continue;
+    // The table's OWNER TO has run by now, so the owner to expect is the
+    // source's.
+    const tableOwner = findPrivilege(report.left.privileges, `table ${wanted.tiedToTable}`)?.owner;
+    phases.afterTables.push(
+      ...tieSequenceStatements(
+        wanted.name,
+        wanted.tiedToTable,
+        wanted.tiedToColumn,
+        `Tie sequence "${wanted.name}" to "${wanted.tiedToColumn}" in "${wanted.tiedToTable}"`,
+        tableOwner
+      )
+    );
+  }
+  // A serial column in the target that is a plain column in the source, with
+  // no default or an ordinary one. The table step takes the nextval default
+  // away, and the sequence behind it stayed, tied to a column that no longer
+  // reads it. The source has no sequence by that name, so it goes, here at
+  // the end where nothing reads it any more. A source column that reads
+  // another sequence is seen to in the table step (alter-table.ts).
+  const sourceSequenceNames = new Set((report.left.sequences ?? []).map((seq) => seq.name));
+  for (const match of report.matchedTables) {
+    for (const col of match.columnMatches) {
+      if (col.left.identity || col.right.identity) continue;
+      const serial = serialSides(col.left, col.right);
+      if (!serial.right || serial.left) continue;
+      if (nextvalSequenceName(col.left.columnDefault) !== null) continue;
+      const leftover = nextvalSequenceName(col.right.columnDefault);
+      if (leftover === null || sourceSequenceNames.has(leftover)) continue;
+      if (parkedDrops.has(leftover) || adoptedSequences.has(leftover)) continue;
+      // A column the script leaves in place (a table or column only the
+      // target has, which safe mode keeps) may read the same sequence. The
+      // DROP would then be refused and stop the whole deploy, so it stays.
+      const keptReaders = keptColumnsReading(report, leftover);
+      if (keptReaders.length > 0) {
+        phases.warnings.push(
+          `Sequence "${leftover}" is kept. "${match.right.name}"."${col.right.name}" no longer reads it, ` +
+            `but ${keptReaders.join(", ")} still ${keptReaders.length === 1 ? "reads" : "read"} it here.`
+        );
+        continue;
+      }
+      phases.afterTables.push({
+        sql: `DROP SEQUENCE IF EXISTS ${q(leftover)};`,
+        description:
+          `Drop sequence "${leftover}": "${col.right.name}" in "${match.right.name}" no longer ` +
+          "reads it and the source does not have it",
+        kind: "DROP_SEQUENCE",
+        severity: "breaking",
+        tableName: match.right.name,
+        destructive: false,
+      });
+    }
+  }
   // A sequence a serial or identity column owns in the source is owned by that
   // column in the target too once the script has run (the column creates it,
   // or the table step ties it), so its owner comes from the table's OWNER TO.
   // See privilegeStatements for why its own OWNER TO must not be written.
+  //
+  // The same holds for a sequence the source ties to a column that does not
+  // count with it (tiedToTable): PostgreSQL gives it the table's owner too.
   const columnOwnedSequences = new Set(
     (report.left.sequences ?? [])
-      .filter((sequence) => sequence.ownedByTable !== null)
+      .filter((sequence) => sequence.ownedByTable !== null || sequence.tiedToTable !== undefined)
       .map((sequence) => sequence.name)
   );
   const ownerFollowsTable = (privilege: PrivilegeSnapshot) =>
@@ -1122,6 +1241,25 @@ export function objectPhases(
  * Columns, by the source's names, whose default reads sequence `name` in the
  * target and still reads it in the source, so the script leaves them on it.
  */
+/**
+ * Target columns that read sequence `name` and that the script does not
+ * touch: columns of a table only the target has, and columns only the target
+ * has in a matched table. A matched column takes the source's default in the
+ * table step, so it is not counted.
+ */
+function keptColumnsReading(report: CompareReport, name: string): string[] {
+  const readers: string[] = [];
+  for (const table of report.right.tables) {
+    const match = report.matchedTables.find((candidate) => candidate.right.name === table.name);
+    for (const column of table.columns) {
+      if (nextvalSequenceName(column.columnDefault) !== name) continue;
+      if (match?.columnMatches.some((col) => col.right.name === column.name)) continue;
+      readers.push(`"${table.name}"."${column.name}"`);
+    }
+  }
+  return readers;
+}
+
 function columnsReadingOnBothSides(report: CompareReport, name: string): string[] {
   const readers: string[] = [];
   for (const match of report.matchedTables) {

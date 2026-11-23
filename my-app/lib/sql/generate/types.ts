@@ -82,6 +82,12 @@ export type SqlStatement = {
    */
   needsArmedDrop?: boolean;
   /**
+   * For an untie (ALTER SEQUENCE ... OWNED BY NONE) that object-phases.ts
+   * writes: the sequence it unties. migration.ts finds the untie by this name
+   * to hold it back in safe mode or to make it wait for a rename.
+   */
+  untiesSequence?: string;
+  /**
    * For GRANT, REVOKE and ALTER_OWNER: the role the statement names, as
    * written ("PUBLIC" for everybody). The role warning reads it here, because
    * an owner change sits inside a DO block and is no longer the last thing in

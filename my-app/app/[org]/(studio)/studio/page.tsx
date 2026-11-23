@@ -191,9 +191,14 @@ export default function DashboardPage() {
   const [trackSubmitting, setTrackSubmitting] = useState(false);
   const [trackError, setTrackError] = useState<string | null>(null);
 
-  // Untrack confirm. No "removing" flag, ConfirmDialog closes on confirm, so
-  // a busy label on its button could never be seen.
+  // Untrack confirm. ConfirmDialog closes on confirm, so a busy label on its
+  // button could never be seen: the progress shows on the card's own button.
   const [untrackTarget, setUntrackTarget] = useState<TrackedSchema | null>(null);
+  // The schema being removed, from the confirm until the server answers. The
+  // ref is the real lock: it is set at once, so a second confirm in the same
+  // moment sends nothing.
+  const [untrackingId, setUntrackingId] = useState<number | null>(null);
+  const untrackSending = useRef(false);
 
   // ── Load the list ──────────────────────────────────────────────────────────
   // `quiet` keeps the page on screen while the list is read again (after a
@@ -465,12 +470,16 @@ export default function DashboardPage() {
   }
 
   async function confirmUntrack() {
-    if (!untrackTarget || untrackRefusal !== null) return;
+    if (!untrackTarget || sessionLoading || untrackRefusal !== null) return;
+    if (untrackSending.current) return;
     // ConfirmDialog closes itself the moment you press confirm, so the failure
     // has to land on the card, the dialog is gone before the fetch resolves,
     // and a schema that is still tracked looks exactly like one that was
     // removed.
     const target = untrackTarget;
+    untrackSending.current = true;
+    setUntrackingId(target.id);
+    setCardError(null);
     try {
       const res = await apiFetch("/api/lineage", {
         method: "DELETE",
@@ -481,7 +490,7 @@ export default function DashboardPage() {
         const data = await res.json().catch(() => null);
         setCardError({
           id: target.id,
-          msg: data?.error ?? "Could not stop tracking this schema.",
+          msg: data?.error ?? "Could not stop tracking this schema. It is still tracked.",
           from: "untrack",
         });
         setUntrackTarget(null);
@@ -489,14 +498,20 @@ export default function DashboardPage() {
       }
       setCardError(null);
       setUntrackTarget(null);
+      // Off the page at once: the server has removed it, so it must not sit
+      // here looking tracked while the list is read again (or if that read fails).
+      setItems((list) => list.filter((item) => item.id !== target.id));
       await loadList(true);
     } catch {
       setCardError({
         id: target.id,
-        msg: "Network error while untracking the schema.",
+        msg: "Network error while untracking the schema. It is still tracked.",
         from: "untrack",
       });
       setUntrackTarget(null);
+    } finally {
+      untrackSending.current = false;
+      setUntrackingId(null);
     }
   }
 
@@ -808,6 +823,8 @@ export default function DashboardPage() {
                     errorFromCheck={cardError?.from === "check"}
                     checkRefusal={checkRefusal}
                     untrackRefusal={untrackRefusal}
+                    untrackWaiting={sessionLoading}
+                    untracking={untrackingId === selected.id}
                     onCheckDrift={() => void checkDrift(selected)}
                     onUntrack={() => setUntrackTarget(selected)}
                   />
@@ -1026,7 +1043,10 @@ export default function DashboardPage() {
         title="Stop tracking this schema?"
         description={
           <>
-            <span className="mono">{untrackTarget?.schemaName}</span>{" "}
+            {/* Two connections can each hold a schema of the same name, so
+                the question says which one. */}
+            <span className="mono">{untrackTarget?.schemaName}</span>
+            {untrackTarget?.connectionName ? ` on ${untrackTarget.connectionName}` : ""}{" "}
             and its captured snapshots, lineage, and drift history will be
             removed. This can&apos;t be undone.
           </>
@@ -1436,6 +1456,8 @@ function Inspector({
   errorFromCheck,
   checkRefusal,
   untrackRefusal,
+  untrackWaiting,
+  untracking,
   onCheckDrift,
   onUntrack,
 }: {
@@ -1451,6 +1473,10 @@ function Inspector({
   checkRefusal: string | null;
   /** Why this role may not stop tracking, or null. */
   untrackRefusal: string | null;
+  /** The session has not said yet what this role may do, so the button waits. */
+  untrackWaiting: boolean;
+  /** This schema is being removed right now. */
+  untracking: boolean;
   onCheckDrift: () => void;
   onUntrack: () => void;
 }) {
@@ -1619,17 +1645,22 @@ function Inspector({
           type="button"
           className="sk-stop-btn"
           onClick={onUntrack}
-          disabled={untrackRefusal !== null}
+          disabled={untrackWaiting || untrackRefusal !== null || untracking}
+          aria-busy={untracking}
           title={untrackRefusal ?? undefined}
-          aria-label={`Stop tracking ${name}`}
+          aria-label={untracking ? `Stopping tracking of ${name}` : `Stop tracking ${name}`}
           aria-describedby={stopNoteId}
         >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M2 12s3.5-7 10-7c2.1 0 3.9.7 5.4 1.7M22 12s-3.5 7-10 7c-2.1 0-3.9-.7-5.4-1.7" />
-            <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-            <path d="m3 3 18 18" />
-          </svg>
-          Stop tracking
+          {untracking ? (
+            <span className="spin sk-stop-spin" aria-hidden="true" />
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7c2.1 0 3.9.7 5.4 1.7M22 12s-3.5 7-10 7c-2.1 0-3.9-.7-5.4-1.7" />
+              <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+              <path d="m3 3 18 18" />
+            </svg>
+          )}
+          {untracking ? "Stopping…" : "Stop tracking"}
         </button>
         <span className="sk-stop-note" id={stopNoteId}>
           Removes its snapshots and drift history. The database is not touched.

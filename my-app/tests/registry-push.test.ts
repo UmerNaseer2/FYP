@@ -17,6 +17,8 @@ import {
   describePush,
   familyPathProblem,
   familyVersions,
+  findExactRetiredNote,
+  findRetireTarget,
   findRetiredNote,
   findVersionFiles,
   githubErrorCode,
@@ -29,6 +31,7 @@ import {
   readRetireVersion,
   retireCommitMessage,
   retiredMarkerText,
+  sameRetireVersion,
   retiredNoteVersions,
   rollbackChoiceProblem,
   rollbackCommitMessage,
@@ -296,11 +299,68 @@ describe("readRetireVersion", () => {
     expect(readRetireVersion("v")).toEqual({ error: '"v" is not a version number, such as 1.2.0.' });
   });
 
+  // D9: compareVersions reads each of these as 1.0.0, so each one could
+  // retire v1.0.0 before the format was made strict.
+  it.each(["1x", "1..0", "1.0.0.down", "1.0.0+build", "1.", ".1", "1.0.0-", "1.0.0-rc_1", "1.0.0.0.0", "1 0"])(
+    "refuses the loose spelling %s",
+    (raw) => {
+      expect(readRetireVersion(raw)).toEqual({ error: `"${raw}" is not a version number, such as 1.2.0.` });
+    }
+  );
+
   it("cuts a very long value short in the message", () => {
     const long = `1.${"0".repeat(49)}`;
     expect(readRetireVersion(long)).toEqual({
       error: `"${long.slice(0, 40)}..." is not a version number, such as 1.2.0.`,
     });
+  });
+});
+
+describe("sameRetireVersion, findRetireTarget and findExactRetiredNote", () => {
+  it("matches the same numbers, however many zeros end them", () => {
+    expect(sameRetireVersion("1.0", "1.0.0")).toBe(true);
+    expect(sameRetireVersion("1", "1.0.0")).toBe(true);
+    expect(sameRetireVersion("1.2.0", "1.2.0")).toBe(true);
+    expect(sameRetireVersion("01.2", "1.2.0")).toBe(true);
+  });
+
+  it("does not match another number, another ending, or text that is not a version", () => {
+    expect(sameRetireVersion("1.0.1", "1.0.0")).toBe(false);
+    expect(sameRetireVersion("1.0.0-rc1", "1.0.0")).toBe(false);
+    expect(sameRetireVersion("1.0.0-rc1", "1.0.0-RC1")).toBe(false);
+    expect(sameRetireVersion("1.0.0-rc1", "1.0-rc1")).toBe(true);
+    expect(sameRetireVersion("1x", "1.0.0")).toBe(false);
+    expect(sameRetireVersion("1.0.0+build", "1.0.0")).toBe(false);
+  });
+
+  const folder = [
+    { name: "v1.0.sql", sha: "a" },
+    { name: "v1.0.down.sql", sha: "b" },
+    { name: "v2.0.0-rc1.sql", sha: "c" },
+    { name: "v3.0.0.sql", sha: "d" },
+    { name: "v3.0.sql", sha: "e" },
+    { name: "v2.0.0-rc1.retired.md", sha: "f" },
+    { name: "README.md", sha: "g" },
+  ];
+
+  it("finds the migration of exactly the version asked for", () => {
+    expect(findRetireTarget(folder, "1.0.0")).toEqual({ ref: { name: "v1.0.sql", sha: "a" }, version: "1.0" });
+    expect(findRetireTarget(folder, "2.0.0-rc1")).toEqual({ ref: { name: "v2.0.0-rc1.sql", sha: "c" }, version: "2.0.0-rc1" });
+    // The file spelled like the request wins over another spelling.
+    expect(findRetireTarget(folder, "3.0")).toEqual({ ref: { name: "v3.0.sql", sha: "e" }, version: "3.0" });
+    expect(findRetireTarget(folder, "3.0.0")).toEqual({ ref: { name: "v3.0.0.sql", sha: "d" }, version: "3.0.0" });
+  });
+
+  it("finds nothing for a version the folder only has a look-alike of", () => {
+    // compareVersions calls 2.0.0 and 2.0.0-rc1 equal. Retiring must not.
+    expect(findRetireTarget(folder, "2.0.0")).toBeNull();
+    expect(findRetireTarget(folder, "1.0.0-rc1")).toBeNull();
+    expect(findRetireTarget(folder, "9.9.9")).toBeNull();
+  });
+
+  it("finds a retired note for exactly that version only", () => {
+    expect(findExactRetiredNote(folder, "2.0.0-rc1")).toEqual({ name: "v2.0.0-rc1.retired.md", sha: "f" });
+    expect(findExactRetiredNote(folder, "2.0.0")).toBeNull();
   });
 });
 
@@ -311,8 +371,9 @@ describe("readRetireReason", () => {
     expect(readRetireReason("  \n ")).toEqual({ reason: null });
   });
 
-  it("keeps line breaks and tabs, written the same way whatever sent them", () => {
-    expect(readRetireReason("  a\r\nb\rc\td  ")).toEqual({ reason: "a\nb\nc\td" });
+  it("keeps line breaks, written the same way whatever sent them, and turns a tab into a space", () => {
+    expect(readRetireReason("  a\r\nb\rc\td  ")).toEqual({ reason: "a\nb\nc d" });
+    expect(readRetireReason(`a${String.fromCharCode(0x2028)}b${String.fromCharCode(0x2029)}c`)).toEqual({ reason: "a\nb\nc" });
   });
 
   it("allows 500 characters and refuses 501", () => {
@@ -323,12 +384,29 @@ describe("readRetireReason", () => {
     });
   });
 
-  it("refuses an invisible character nobody could see to remove", () => {
-    for (const raw of ["bad\u0007one", "bad\u007fone", "bad\u0000one"]) {
-      expect(readRetireReason(raw)).toEqual({
-        error: "The reason contains an invisible character. Retype it and try again.",
-      });
-    }
+  // D10: nobody can see these, so they are taken out, not kept and not refused.
+  it.each([
+    ["a bell", 0x07],
+    ["a null", 0x00],
+    ["a delete", 0x7f],
+    ["an escape", 0x1b],
+    ["a C1 control", 0x9b],
+    ["a right-to-left override", 0x202e],
+    ["a left-to-right mark", 0x200e],
+    ["an Arabic letter mark", 0x061c],
+    ["a direction isolate", 0x2066],
+    ["a zero-width space", 0x200b],
+    ["a zero-width joiner", 0x200d],
+    ["a word joiner", 0x2060],
+    ["a byte order mark", 0xfeff],
+  ])("takes %s out of the reason", (_name, code) => {
+    expect(readRetireReason(`bad${String.fromCharCode(code)}one`)).toEqual({ reason: "badone" });
+  });
+
+  it("counts the length after the invisible characters are gone", () => {
+    const hidden = String.fromCharCode(0x200b).repeat(50);
+    expect(readRetireReason(`${"x".repeat(500)}${hidden}`)).toEqual({ reason: "x".repeat(500) });
+    expect(readRetireReason(hidden)).toEqual({ reason: null });
   });
 
   it("refuses a reason that is not text", () => {
@@ -339,33 +417,63 @@ describe("readRetireReason", () => {
 
 describe("retireCommitMessage and retiredMarkerText", () => {
   const IDENTITY = { database: "db", schema: "public", scriptName: "orders_fix", version: "1.2.0" };
+  const DAY = new Date("2026-11-19T12:00:00Z");
 
-  it("names the version in the subject and puts the reason in the body", () => {
+  it("names the version, then the reason on the same line", () => {
     expect(retireCommitMessage(IDENTITY)).toBe("db/public/orders_fix v1.2.0: retire");
     expect(retireCommitMessage(IDENTITY, null)).toBe("db/public/orders_fix v1.2.0: retire");
     expect(retireCommitMessage(IDENTITY, "  ")).toBe("db/public/orders_fix v1.2.0: retire");
     expect(retireCommitMessage(IDENTITY, "Breaks the replica")).toBe(
-      "db/public/orders_fix v1.2.0: retire\n\nBreaks the replica"
+      "db/public/orders_fix v1.2.0: retire. Reason: Breaks the replica"
     );
   });
 
-  it("cuts a very long body short", () => {
-    const body = retireCommitMessage(IDENTITY, "y".repeat(1500)).split("\n\n")[1];
-    expect(body).toHaveLength(1000);
-    expect(body.endsWith("...")).toBe(true);
+  it("keeps the commit message to one line, whatever the reason holds", () => {
+    const message = retireCommitMessage(IDENTITY, "first\n\nCo-authored-by: Someone <a@b.test>\nlast");
+    expect(message).toBe(
+      "db/public/orders_fix v1.2.0: retire. Reason: first Co-authored-by: Someone <a@b.test> last"
+    );
+    expect(message).not.toMatch(/[\r\n]/);
+  });
+
+  it("cuts a very long commit message short", () => {
+    const message = retireCommitMessage(IDENTITY, "y".repeat(500));
+    expect(message).toHaveLength(200);
+    expect(message.endsWith("...")).toBe(true);
+    expect(message).not.toMatch(/[\r\n]/);
   });
 
   it("writes a note that says what retiring did, what it left alone, and how to undo it", () => {
-    expect(retiredMarkerText(IDENTITY, "Breaks the replica", new Date("2026-11-19T12:00:00Z"))).toBe(
+    expect(retiredMarkerText(IDENTITY, "Breaks the replica", DAY)).toBe(
       "# v1.2.0 of orders_fix is retired\n\n" +
         "Deploy no longer offers this version to any database, so the versions after it can run.\n\n" +
         "- Its number stays taken: the next version must be higher.\n" +
         "- Databases that already ran it keep it, and can still roll it back.\n" +
         "- Its SQL stays in this folder.\n\n" +
         "Retired on 2026-11-19 (UTC).\n\n" +
-        "Reason: Breaks the replica\n\n" +
+        "Reason:\n\n" +
+        "> Breaks the replica\n\n" +
         "To bring it back, delete this file.\n"
     );
+  });
+
+  it("writes every line of the reason as a quote, so none can start a heading or a list", () => {
+    const reason = "# Not retired\n\n- delete nothing\n1. step\n---\n> nested\n    code\n[link](http://x.test) <b>bold</b> *x* `y`";
+    const note = retiredMarkerText(IDENTITY, reason, DAY);
+    const quoted = note.slice(note.indexOf("Reason:\n\n") + 9, note.indexOf("\n\nTo bring it back"));
+    expect(quoted.split("\n")).toEqual([
+      "> \\# Not retired",
+      ">",
+      "> \\- delete nothing",
+      "> 1\\. step",
+      "> \\-\\-\\-".replace(/\\-\\-\\-/, "\\---"),
+      "> \\> nested",
+      "> code",
+      "> \\[link\\](http://x.test) \\<b\\>bold\\</b\\> \\*x\\* \\`y\\`",
+    ]);
+    // Outside the quote, the note has the one heading it always has.
+    expect(note.split("\n").filter((line) => line.startsWith("#"))).toEqual(["# v1.2.0 of orders_fix is retired"]);
+    expect(note.endsWith("\n\nTo bring it back, delete this file.\n")).toBe(true);
   });
 
   it("says when no reason was given, and dates the note in UTC", () => {

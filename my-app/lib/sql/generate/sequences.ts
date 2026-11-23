@@ -3,6 +3,7 @@
 
 import type { ColumnSnapshot, SequenceOptions, SequenceSnapshot } from "../../postgres";
 import { sequenceBoundsComparable } from "../../compare/diff";
+import { sequenceReadByDefault } from "../../postgres/snapshot-facts";
 import { q } from "./basics";
 import { dollarTagFor, literal, objectStatement } from "./statement-helpers";
 import type { SqlStatement } from "./types";
@@ -277,18 +278,71 @@ export function columnSequenceStatements(
         tableName: tuned.name,
       }),
     ],
-    after: [
-      sequenceOwnerAlignment(tuned.name, tableName, tableOwner),
-      {
-        sql: `ALTER SEQUENCE ${q(tuned.name)} OWNED BY ${q(tableName)}.${q(col.name)};`,
-        description: `Tie sequence "${tuned.name}" to "${col.name}" on "${tableName}"`,
-        kind: "ALTER_SEQUENCE",
-        severity: "safe",
-        tableName,
-        destructive: false,
-      },
-    ],
+    after: tieSequenceStatements(
+      tuned.name,
+      tableName,
+      col.name,
+      `Tie sequence "${tuned.name}" to "${col.name}" on "${tableName}"`,
+      tableOwner
+    ),
   };
+}
+
+/**
+ * The refusals a sequence's owner and tie steps turn into a warning: not
+ * allowed (42501), and the two answers PostgreSQL gives about a sequence and
+ * the table it is linked to (0A000 and 55000). The same list the OWNER TO
+ * guard in privileges.ts catches.
+ */
+const SEQUENCE_REFUSALS =
+  "insufficient_privilege OR feature_not_supported OR object_not_in_prerequisite_state";
+
+/**
+ * The two statements that tie a sequence to a column: give it the table's
+ * owner (see sequenceOwnerAlignment), then ALTER SEQUENCE ... OWNED BY.
+ *
+ * The tie is refused when the two owners differ, and a login that is not a
+ * superuser cannot always make them the same. The apply route runs a script
+ * in one transaction, so that one refusal used to undo every change before
+ * it. Written in a block that turns it into a warning instead: the sequence
+ * stays loose, the rest of the script runs, and the next comparison shows the
+ * column as a difference. The ALTER is written out in the block, not run from
+ * a string, so the deploy grade and the guard still read it.
+ *
+ * `tableOwner` is the table's owner in the target, for a table that is there
+ * already. The table's own OWNER TO comes later in the script and takes a
+ * tied sequence along, so the order is: same owner as the table has now, tie,
+ * then the table and its sequence move together.
+ */
+export function tieSequenceStatements(
+  sequenceName: string,
+  tableName: string,
+  columnName: string,
+  description: string,
+  tableOwner?: string
+): SqlStatement[] {
+  const body = [
+    "BEGIN",
+    `  ALTER SEQUENCE ${q(sequenceName)} OWNED BY ${q(tableName)}.${q(columnName)};`,
+    `EXCEPTION WHEN ${SEQUENCE_REFUSALS} THEN`,
+    // RAISE takes a format string, so the names go in as arguments: a name
+    // holding a % would otherwise be read as a placeholder.
+    `  RAISE WARNING 'Sequence % was not tied to column % of table %: %', ` +
+      `${literal(sequenceName)}, ${literal(columnName)}, ${literal(tableName)}, SQLERRM;`,
+    "END",
+  ].join("\n");
+  const tag = dollarTagFor(body);
+  return [
+    sequenceOwnerAlignment(sequenceName, tableName, tableOwner),
+    {
+      sql: `DO ${tag}\n${body}\n${tag};`,
+      description,
+      kind: "ALTER_SEQUENCE",
+      severity: "safe",
+      tableName,
+      destructive: false,
+    },
+  ];
 }
 
 /**
@@ -306,6 +360,10 @@ export function columnSequenceStatements(
  * table really has that owner and the sequence has another. A sequence still
  * tied to another column has to be untied before its owner can change, and the
  * OWNED BY right after it ties it again.
+ *
+ * A login that does not own the sequence, or may not act as the table's
+ * owner, is refused here. That becomes a warning, as in the OWNER TO guard in
+ * privileges.ts, and the untie above is undone with it.
  */
 function sequenceOwnerAlignment(sequenceName: string, tableName: string, tableOwner?: string): SqlStatement {
   const sequence = `to_regclass(${literal(q(sequenceName))})`;
@@ -326,6 +384,8 @@ function sequenceOwnerAlignment(sequenceName: string, tableName: string, tableOw
     "    END IF;",
     `    ALTER SEQUENCE ${q(sequenceName)} OWNER TO ${owner};`,
     "  END IF;",
+    `EXCEPTION WHEN ${SEQUENCE_REFUSALS} THEN`,
+    `  RAISE WARNING 'The owner of sequence % was not changed: %', ${literal(sequenceName)}, SQLERRM;`,
     "END",
   ].join("\n");
   const tag = dollarTagFor(body);
@@ -345,11 +405,9 @@ function sequenceOwnerAlignment(sequenceName: string, tableName: string, tableOw
  * already relative to the target schema.
  */
 export function nextvalSequenceName(columnDefault: string | null): string | null {
-  if (columnDefault === null) return null;
-  const match = /^\s*nextval\s*\(\s*'([^']+)'/i.exec(columnDefault);
-  if (!match) return null;
-  // pg renders the name quoted only when it needs quoting; strip either form.
-  return match[1].replace(/^"(.*)"$/, "$1");
+  // One reader for the snapshot and the generator, so the two cannot disagree
+  // about which sequence a default names.
+  return sequenceReadByDefault(columnDefault);
 }
 
 /**

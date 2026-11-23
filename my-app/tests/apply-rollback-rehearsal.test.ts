@@ -94,6 +94,8 @@ function checks(results: Outcome[]): Record<string, unknown> {
   return Object.fromEntries(results.map((result) => [result.version, result.rollbackCheck]));
 }
 
+const BACK_TO_SAVEPOINT = /^ROLLBACK TO SAVEPOINT rollback_rehearsal_[0-9a-f]{32}$/;
+
 /** Where a query sits in the order the route sent them, or -1. */
 function position(pattern: RegExp): number {
   return queryTexts(mockClient).findIndex((text) => pattern.test(text));
@@ -135,11 +137,11 @@ it("tries every rollback newest first, inside a savepoint that is rolled back", 
   // only then the ROLLBACK that ends the dry run.
   const order = [
     position(/^CREATE TABLE c/),
-    position(/^SAVEPOINT rollback_rehearsal$/),
+    position(/^SAVEPOINT rollback_rehearsal_[0-9a-f]{32}$/),
     position(/^DROP TABLE c;$/),
     position(/^DROP TABLE b;$/),
     position(/^DROP TABLE a;$/),
-    position(/^ROLLBACK TO SAVEPOINT rollback_rehearsal$/),
+    position(/^ROLLBACK TO SAVEPOINT rollback_rehearsal_[0-9a-f]{32}$/),
     position(/^ROLLBACK$/),
   ];
   expect(order.every((at) => at >= 0)).toBe(true);
@@ -175,7 +177,7 @@ it("reports a failing rollback as a warning: the dry run still succeeds and earl
   // a's rollback was never tried, and the failed statement was taken back
   // before the dry run's own ROLLBACK.
   expect(texts).not.toContain("DROP TABLE a;");
-  expect(texts.indexOf("ROLLBACK TO SAVEPOINT rollback_rehearsal")).toBeGreaterThan(texts.indexOf("DROP TABLE b;"));
+  expect(texts.findIndex((text) => BACK_TO_SAVEPOINT.test(text))).toBeGreaterThan(texts.indexOf("DROP TABLE b;"));
   expect(texts[texts.length - 1]).toBe("ROLLBACK");
   expect(texts).not.toContain("COMMIT");
 });
@@ -228,14 +230,145 @@ it("refuses a rollback with a COMMIT in it before anything runs", async () => {
   expect(queryTexts(mockClient)).not.toContain("BEGIN");
 });
 
-it("hands a stopped or timed out rollback to the run's own stop message", async () => {
+it("hands a rollback that someone stopped to the run's own stop message", async () => {
+  // "user request" is Stop (maybe pressed on another copy of the app) or an
+  // administrator's cancel. The whole run was stopped, not just the rehearsal.
   mockClient = createFakeClient(
-    target([{ match: /^DROP TABLE c;$/, error: { code: "57014", message: "canceling statement due to statement timeout" } }])
+    target([{ match: /^DROP TABLE c;$/, error: { code: "57014", message: "canceling statement due to user request" } }])
   );
   const { status, body, results } = await apply([A, C], true);
   expect(status).toBe(503);
   expect(body.success).toBe(false);
+  expect(body.code).toBe("run_stopped");
   expect(results.some((result) => result.rollbackCheck === "failed")).toBe(false);
+});
+
+// M6: a lock wait or the time limit inside the rehearsal ends the rehearsal
+// only. The migrations ran, so the dry run's result stands.
+it.each([
+  ["55P03", "canceling statement due to lock timeout", "waited too long for a lock"],
+  ["57014", "canceling statement due to statement timeout", "took too long"],
+])("keeps the dry run when a rollback gives up with %s", async (code, message, words) => {
+  mockClient = createFakeClient(target([{ match: /^DROP TABLE b;$/, error: { code, message } }]));
+  const { status, body, results } = await apply([A, B, C], true);
+
+  expect(status).toBe(200);
+  expect(body.success).toBe(true);
+  expect(results.map((result) => result.status)).toEqual(["rehearsed", "rehearsed", "rehearsed"]);
+  expect(checks(results)).toEqual({ "1.0.0": "not_checked", "1.1.0": "not_checked", "1.2.0": "ok" });
+  expect(results[1].rollbackError).toBeUndefined();
+  expect(String(results[1].rollbackNote)).toContain("The rollback could not be checked");
+  expect(String(results[1].rollbackNote)).toContain(words);
+  expect(results[0].rollbackNote).toBeUndefined();
+  expect(String(body.message)).toContain("The rollback of shop v1.1.0 was not checked");
+  expect(String(body.message)).toContain(words);
+  expect(String(body.message)).not.toContain("failed in the rehearsal");
+
+  const texts = queryTexts(mockClient);
+  expect(texts).not.toContain("DROP TABLE a;");
+  expect(texts.findIndex((text) => BACK_TO_SAVEPOINT.test(text))).toBeGreaterThan(texts.indexOf("DROP TABLE b;"));
+  expect(texts[texts.length - 1]).toBe("ROLLBACK");
+});
+
+// D5: these calls stay after a ROLLBACK, so the script is never sent.
+it.each([
+  ["setval", "SELECT setval('shop_id_seq', 1, false); DROP TABLE c;", "setval"],
+  ["setval in a DO block", "DO $$ BEGIN PERFORM setval('shop_id_seq', 1); END $$;", "setval"],
+  ["a session lock", "SELECT pg_advisory_lock(7); DROP TABLE c;", "session lock"],
+  ["dblink", "SELECT dblink_exec('other', 'DROP TABLE c');", "dblink"],
+])("does not run a rollback that calls %s", async (_name, downSql, words) => {
+  mockClient = createFakeClient(target());
+  const { status, body, results } = await apply([A, { ...C, down_sql: downSql }], true);
+
+  expect(status).toBe(200);
+  expect(body.success).toBe(true);
+  expect(checks(results)).toEqual({ "1.0.0": "not_checked", "1.2.0": "not_checked" });
+  expect(String(results[1].rollbackNote)).toContain(words);
+  expect(String(results[1].rollbackNote)).toContain("was not run");
+  expect(String(body.message)).toContain("The rollback of shop v1.2.0 was not checked");
+  const texts = queryTexts(mockClient);
+  expect(texts).not.toContain(downSql);
+  expect(texts).not.toContain("DROP TABLE a;");
+});
+
+it("still runs a rollback that only mentions setval in a comment or a string", async () => {
+  mockClient = createFakeClient(target());
+  const downSql = "-- setval(x) is not needed\nCOMMENT ON TABLE c IS 'setval(1)'; DROP TABLE c;";
+  const { results } = await apply([{ ...C, down_sql: downSql }], true);
+  expect(checks(results)).toEqual({ "1.2.0": "ok" });
+  expect(queryTexts(mockClient).some((text) => text.includes("COMMENT ON TABLE c IS 'setval(1)'"))).toBe(true);
+});
+
+// D6: failures that only exist inside the dry run's transaction.
+it.each([
+  ["55P04", 'unsafe use of new value "paid" of enum type order_state', "enum value"],
+  ["25001", "DROP INDEX CONCURRENTLY cannot run inside a transaction block", "inside a transaction"],
+  ["25006", "cannot execute DROP TABLE in a read-only transaction", "at this point of the dry run"],
+  ["55006", 'cannot ALTER TABLE "c" because it has pending trigger events', "trigger work waiting"],
+])("reports a rollback that fails with %s as not checked, not broken", async (code, message, words) => {
+  mockClient = createFakeClient(target([{ match: /^DROP TABLE c;$/, error: { code, message } }]));
+  const { status, body, results } = await apply([A, C], true);
+
+  expect(status).toBe(200);
+  expect(body.success).toBe(true);
+  expect(checks(results)).toEqual({ "1.0.0": "not_checked", "1.2.0": "not_checked" });
+  expect(results[1].rollbackError).toBeUndefined();
+  expect(String(results[1].rollbackNote)).toContain(words);
+  expect(String(body.message)).not.toContain("failed in the rehearsal");
+});
+
+it("still reports a table that is in use for another reason as a failed rollback", async () => {
+  mockClient = createFakeClient(
+    target([{ match: /^DROP TABLE c;$/, error: { code: "55006", message: 'cannot DROP TABLE "c" because it is being used by active queries in this session' } }])
+  );
+  const { results } = await apply([C], true);
+  expect(checks(results)).toEqual({ "1.2.0": "failed" });
+});
+
+// D11: the savepoint's name is new on every run, so a rollback cannot name
+// it. One that tries gets PostgreSQL's 3B001, which is "not checked".
+it("gives the savepoint a name a rollback script cannot guess", async () => {
+  mockClient = createFakeClient(target());
+  await apply([A], true);
+  const first = queryTexts(mockClient).find((text) => /^SAVEPOINT rollback_/.test(text));
+  mockClient = createFakeClient(target());
+  await apply([A], true);
+  const second = queryTexts(mockClient).find((text) => /^SAVEPOINT rollback_/.test(text));
+  expect(first).toMatch(/^SAVEPOINT rollback_rehearsal_[0-9a-f]{32}$/);
+  expect(second).toMatch(/^SAVEPOINT rollback_rehearsal_[0-9a-f]{32}$/);
+  expect(first).not.toBe(second);
+});
+
+it("answers 200 for a rollback that releases a savepoint named rollback_rehearsal", async () => {
+  const downSql = "RELEASE SAVEPOINT rollback_rehearsal; DROP TABLE c;";
+  mockClient = createFakeClient(
+    target([{ match: /^RELEASE SAVEPOINT rollback_rehearsal;/, error: { code: "3B001", message: 'savepoint "rollback_rehearsal" does not exist' } }])
+  );
+  const { status, body, results } = await apply([A, { ...C, down_sql: downSql }], true);
+
+  expect(status).toBe(200);
+  expect(body.success).toBe(true);
+  expect(checks(results)).toEqual({ "1.0.0": "not_checked", "1.2.0": "not_checked" });
+  expect(String(results[1].rollbackNote)).toContain("a savepoint that it did not make itself");
+  const texts = queryTexts(mockClient);
+  expect(texts.some((text) => BACK_TO_SAVEPOINT.test(text))).toBe(true);
+  expect(texts[texts.length - 1]).toBe("ROLLBACK");
+});
+
+it("answers 200 when the savepoint is gone after rollbacks that all ran", async () => {
+  // A rollback released a savepoint a migration left open, which takes the
+  // rehearsal's own with it. Every transaction id check passed, so this is
+  // the run's transaction still, and its ROLLBACK undoes everything.
+  mockClient = createFakeClient(
+    target([{ match: BACK_TO_SAVEPOINT, error: { code: "3B001", message: "savepoint does not exist" } }])
+  );
+  const { status, body, results } = await apply([A, C], true);
+
+  expect(status).toBe(200);
+  expect(body.success).toBe(true);
+  expect(checks(results)).toEqual({ "1.0.0": "not_checked", "1.2.0": "not_checked" });
+  expect(String(results[0].rollbackNote)).toContain("released a savepoint");
+  expect(queryTexts(mockClient).at(-1)).toBe("ROLLBACK");
 });
 
 it("runs no rollback script on a real run", async () => {

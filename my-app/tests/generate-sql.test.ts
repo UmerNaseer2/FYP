@@ -1686,7 +1686,10 @@ describe("generateMigration — a column that starts generating its own values",
     // From a plain column, and from an identity column, whose sequence goes with DROP IDENTITY.
     for (const target of [orders({ identity: null }), orders({ identity: "BY DEFAULT" })]) {
       const sql = runSql(orders({ identity: null, columnDefault: serialDefault }), target);
-      const owned = sql.indexOf('ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."id";');
+      // The tie is written in a block that turns a refusal into a warning.
+      const owned = sql.findIndex((text) =>
+        text.includes('\n  ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."id";\nEXCEPTION WHEN ')
+      );
       expect(owned).toBeGreaterThanOrEqual(0);
       expect(sql[owned + 1]).toBe(
         `SELECT setval('"orders_id_seq"', GREATEST(nextval('"orders_id_seq"'), ` +
@@ -1887,7 +1890,7 @@ describe("generateMigration — when a column may be written as serial", () => {
     expect(sql.indexOf(created[0])).toBeLessThan(
       sql.findIndex((text) => text.startsWith("CREATE TABLE"))
     );
-    expect(sql).toContain('ALTER SEQUENCE "tickets_id_seq" OWNED BY "tickets"."id";');
+    expect(sql.join("\n")).toContain('\n  ALTER SEQUENCE "tickets_id_seq" OWNED BY "tickets"."id";\n');
   });
 
   it("leaves a standalone sequence to the object phase instead of writing serial", () => {
@@ -1938,7 +1941,7 @@ describe("generateMigration — when a column may be written as serial", () => {
     expect(columnLine(sql, "order_id")).toBe(
       `"order_id" integer NOT NULL DEFAULT nextval('orders_id_seq'::regclass)`
     );
-    expect(sql).toContain('ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."order_id";');
+    expect(sql.join("\n")).toContain('\n  ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."order_id";\n');
     expect(sql.some((text) => text.includes("orders_order_id_seq"))).toBe(false);
   });
 
@@ -1990,6 +1993,6 @@ describe("generateMigration — when a column may be written as serial", () => {
     expect(shared).toContain(
       `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "ref" integer DEFAULT nextval('orders_ref_seq'::regclass);`
     );
-    expect(shared).toContain('ALTER SEQUENCE "orders_ref_seq" OWNED BY "orders"."ref";');
+    expect(shared.join("\n")).toContain('\n  ALTER SEQUENCE "orders_ref_seq" OWNED BY "orders"."ref";\n');
   });
 });

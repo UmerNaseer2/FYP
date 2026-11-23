@@ -38,7 +38,13 @@ import { readRunWarnings } from "@/lib/deploy/run-warnings";
 import { countOf } from "@/lib/ui/plural";
 import { describeRegistry, readArchivedVersions, type RegistryNote } from "@/lib/github/registry-report";
 import { describeChangeType } from "@/lib/versions/change-type";
-import { readRollbackCheck, rollbackFailedText } from "./helpers";
+import {
+  readRollbackCheck,
+  rollbackFailedText,
+  rollbackUncheckedText,
+  rollbackWarnedText,
+  summarizeRollbackChecks,
+} from "./helpers";
 import type { RollbackCheck } from "./types";
 import { canExecute, toExecuteRole } from "@/lib/connections/access";
 import { readAppliedVersion, readFamilyVersions } from "@/lib/versions/family-reads";
@@ -117,6 +123,8 @@ type RunResult = {
   moreWarnings: number;
   rollbackCheck?: RollbackCheck;
   rollbackError?: string;
+  rollbackNote?: string;
+  rollbackWarnings?: string[];
 };
 
 type Phase =
@@ -1238,8 +1246,11 @@ function DryPassed({
   const warnings = phase.results.flatMap((r) => r.warnings);
   const moreWarnings = phase.results.reduce((sum, r) => sum + r.moreWarnings, 0);
   // The dry run also tries the rollback, then undoes that too.
-  const brokenRollback = phase.results.find((r) => r.rollbackCheck === "failed");
-  const rollbackOk = !brokenRollback && phase.results.some((r) => r.rollbackCheck === "ok");
+  // "Ran cleanly" is said only when it did: not when the rollback failed,
+  // was not checked, or ran with warnings from PostgreSQL.
+  const rollback = summarizeRollbackChecks(phase.results);
+  const brokenRollback = rollback.broken;
+  const rollbackOk = rollback.clean;
   return (
     <div className={`qr-result qr-result--good${stale ? " qr-result--stale" : ""}`} role="status">
       <span className="qr-result__mark qr-result__mark--good">
@@ -1270,10 +1281,22 @@ function DryPassed({
             <span>
               {rollbackFailedText(
                 savesAs ?? "this version",
-                brokenRollback.rollbackError,
+                brokenRollback.error,
                 "Fix the Rollback SQL above before you deploy. Deploy saves the rollback, and it can't be changed afterwards."
               )}
             </span>
+          </div>
+        )}
+        {!brokenRollback && rollback.unchecked && (
+          <div className="qr-note qr-note--warn qr-note--block">
+            <strong>The rollback was not checked</strong>
+            <span>{rollbackUncheckedText(savesAs ?? "this version", rollback.unchecked.note)}</span>
+          </div>
+        )}
+        {!brokenRollback && rollback.warned && (
+          <div className="qr-note qr-note--warn qr-note--block">
+            <strong>The rollback ran with warnings</strong>
+            <span>{rollbackWarnedText(savesAs ?? "this version", rollback.warned.warnings)}</span>
           </div>
         )}
         {rollbackOk && <span className="qr-small">The rollback was tried too, and it ran cleanly.</span>}

@@ -100,16 +100,25 @@ function quoteRoleText(name: string): string {
  * to undo every change before it: a deploy as that login stopped on
  * 'must be able to SET ROLE "postgres"'.
  *
- * The EXCEPTION clause catches insufficient_privilege (42501) only, the code
- * PostgreSQL gives every "not allowed" answer here. The object keeps its
- * owner, PostgreSQL sends a warning that names it, the rest of the script
- * runs, and the next comparison shows the owner as a difference. Any other
- * error still stops the deploy, such as a role that does not exist (42704),
- * which the role warning in migration.ts tells people to create first.
+ * The EXCEPTION clause catches insufficient_privilege (42501), the code
+ * PostgreSQL gives every "not allowed" answer here, and the two codes it gives
+ * a sequence that is tied to a column: feature_not_supported (0A000, "cannot
+ * change owner of sequence") and object_not_in_prerequisite_state (55000,
+ * "sequence must have same owner as table it is linked to"). The script does
+ * not write this step for a sequence it knows is tied, but a snapshot can be
+ * older than the database. The object keeps its owner, PostgreSQL sends a
+ * warning that names it, the rest of the script runs, and the next comparison
+ * shows the owner as a difference. Any other error still stops the deploy,
+ * such as a role that does not exist (42704), which the role warning in
+ * migration.ts tells people to create first.
  *
  * The ALTER is written out in the block, not run from a string, so the
  * deploy grade and the guard still read it.
  */
+/** The refusals an owner step turns into a warning. See ownerStatement. */
+export const OWNER_REFUSALS =
+  "insufficient_privilege OR feature_not_supported OR object_not_in_prerequisite_state";
+
 function ownerStatement(
   privilege: PrivilegeSnapshot,
   targetSchema: string,
@@ -125,7 +134,7 @@ function ownerStatement(
   const body = [
     "BEGIN",
     `  ${alter}`,
-    "EXCEPTION WHEN insufficient_privilege THEN",
+    `EXCEPTION WHEN ${OWNER_REFUSALS} THEN`,
     // RAISE takes a format string, so the label goes in as an argument: a name
     // holding a % would otherwise be read as a placeholder.
     `  RAISE WARNING 'The owner of % was not changed: %', ${literal(label)}, SQLERRM;`,

@@ -26,14 +26,21 @@ import { commitOutcomeIsUnknown, describeCommitError } from "@/lib/deploy/commit
 import { checkApplications, readAppliesToHeader } from "@/lib/deploy/application-targeting";
 import { readApplications } from "@/lib/deploy/application-read";
 import { archiveAppliedVersions, type ArchivedVersion } from "@/lib/github/registry-archive";
+import { retiredRunMessage, retiredVersionsInRun } from "@/lib/github/retired-versions";
 import { randomUUID } from "node:crypto";
 import { isRunId } from "@/lib/deploy/run-id";
 import { warningCollector } from "@/lib/deploy/run-warnings";
+import {
+  REHEARSAL_LOST_ITS_PLACE,
+  rehearsalOnlyFailure,
+  rollbackKeepsItsEffects,
+} from "@/lib/deploy/rollback-rehearsal";
 import {
   beginCommit,
   DUPLICATE_RUN_MESSAGE,
   keepFirstClientError,
   prepareRunTransaction,
+  QUERY_CANCELED,
   registerRun,
   runLimits,
   runStopMessage,
@@ -115,17 +122,39 @@ type ScriptOutcome = {
   rollbackError?: string;
   /** What PostgreSQL warned about while the rollback ran in the rehearsal. */
   rollbackWarnings?: string[];
+  /**
+   * Why a rollback is "not_checked", in plain words, when the reason is its
+   * own: it was not safe to try, or the try was cut short. Left out for a
+   * rollback that was simply never reached.
+   */
+  rollbackNote?: string;
 };
 
 type RollbackCheck = "ok" | "failed" | "none" | "not_checked";
 
 /**
  * Errors that say the run itself was cut short, not that a rollback script is
- * wrong: a cancelled statement (Stop, or a time limit), a lock that never
- * came free, or a session the database ended. rehearseRollbacks hands these
- * on to the route's catch block, which already knows how to word each one.
+ * wrong: a statement someone cancelled, or a session the database ended.
+ * rehearseRollbacks hands these on to the route's catch block, which already
+ * knows how to word each one.
+ *
+ * A lock that never came free (55P03) and the statement time limit (57014,
+ * "statement timeout") are NOT in this list. Inside the rehearsal they end
+ * the rehearsal only: the migrations themselves ran, so the dry run's result
+ * stands. See rehearsalOnlyFailure.
  */
-const RUN_CUT_SHORT_CODES = new Set(["57014", "55P03", "25P03", "57P01", "57P02", "57P03"]);
+const RUN_CUT_SHORT_CODES = new Set(["25P03", "57P01", "57P02", "57P03"]);
+
+/** True when this failure of a rollback script means the whole run must stop. */
+function rehearsalCutShort(failure: unknown): boolean {
+  const code = (failure as { code?: string } | null)?.code;
+  if (!code) return false;
+  if (RUN_CUT_SHORT_CODES.has(code)) return true;
+  // 57014 with any wording but the time limit's: Stop, maybe pressed on
+  // another copy of the app, or an administrator's cancel.
+  const said = failure instanceof Error ? failure.message : String(failure);
+  return code === QUERY_CANCELED && !/statement timeout/i.test(said);
+}
 
 /**
  * Dry runs only: try each version's rollback (down) script, newest first.
@@ -137,18 +166,29 @@ const RUN_CUT_SHORT_CODES = new Set(["57014", "55P03", "25P03", "57P01", "57P02"
  * schema they will meet.
  *
  * Everything here happens inside a SAVEPOINT that is rolled back, and the
- * caller rolls the whole transaction back straight after. The checks are the
- * ones the migrations get: the same script check, the same run settings
- * before each script, and the same transaction id check afterwards. A
- * rollback that ends the transaction throws ScriptEndedTransactionError and
- * the route reports it the way it reports a migration that did.
+ * caller rolls the whole transaction back straight after. The savepoint's
+ * name ends in random letters, so a rollback script cannot name it. The
+ * checks are the ones the migrations get: the same script check, the same
+ * run settings before each script, and the same transaction id check
+ * afterwards. A rollback that ends the transaction throws
+ * ScriptEndedTransactionError and the route reports it the way it reports a
+ * migration that did.
  *
- * It stops at the first rollback that fails and at the first version with no
- * rollback, because the versions before it would then be tried against a
- * schema their rollback will never meet. Those stay "not_checked".
+ * It stops at the first rollback that fails or cannot be checked, and at the
+ * first version with no rollback, because the versions before it would then
+ * be tried against a schema their rollback will never meet. Those stay
+ * "not_checked".
  *
- * A failed rollback is written on the outcome and nothing else: the dry run
- * still succeeds.
+ * A rollback is "not_checked", with the reason in rollbackNote, when:
+ *   - it calls something a ROLLBACK does not undo, such as setval (it is
+ *     then not run at all);
+ *   - it waited too long for a lock, or hit the statement time limit;
+ *   - it failed for a reason that only exists inside the dry run's
+ *     transaction (lib/deploy/rollback-rehearsal.ts).
+ *
+ * Whatever happens to a rollback is written on its outcome and nothing else:
+ * the dry run still succeeds. Only a run that was stopped, a session that
+ * ended, or a rollback that ended the transaction fails it.
  */
 async function rehearseRollbacks(
   client: PoolClient,
@@ -165,7 +205,15 @@ async function rehearseRollbacks(
     outcomes[index].rollbackCheck = job.downSql ? "not_checked" : "none";
   });
 
-  await client.query("SAVEPOINT rollback_rehearsal");
+  // Hex only, so the name needs no quoting.
+  const savepoint = `rollback_rehearsal_${randomUUID().replace(/-/g, "")}`;
+  const endedTransaction = (job: ScriptJob) =>
+    new ScriptEndedTransactionError(
+      `The rollback of ${scriptLabel(job.scriptName, job.version)} ended this run's transaction ` +
+        `itself (with a COMMIT, END or ROLLBACK the script check did not recognise).`
+    );
+
+  await client.query(`SAVEPOINT ${savepoint}`);
   for (let index = queue.length - 1; index >= 0; index--) {
     const job = queue[index];
     const outcome = outcomes[index];
@@ -177,6 +225,13 @@ async function rehearseRollbacks(
     if (containsTransactionControl(job.downSql)) {
       outcome.rollbackCheck = "failed";
       outcome.rollbackError = "It contains a COMMIT, END or ROLLBACK statement.";
+      break;
+    }
+
+    // A call the dry run's ROLLBACK would not take back. Not run at all.
+    const keeps = rollbackKeepsItsEffects(job.downSql);
+    if (keeps) {
+      outcome.rollbackNote = keeps;
       break;
     }
 
@@ -193,43 +248,55 @@ async function rehearseRollbacks(
     }
 
     if (failure) {
-      const code = (failure as { code?: string }).code;
-      if (check.entry.stopReason || check.clientError() || (code && RUN_CUT_SHORT_CODES.has(code))) {
+      if (check.entry.stopReason || check.clientError() || rehearsalCutShort(failure)) {
         throw failure;
       }
-      outcome.rollbackCheck = "failed";
-      outcome.rollbackError = failure instanceof Error ? failure.message : String(failure);
+      const notTheScript = rehearsalOnlyFailure(failure);
+      if (notTheScript) {
+        outcome.rollbackNote = notTheScript;
+      } else {
+        outcome.rollbackCheck = "failed";
+        outcome.rollbackError = failure instanceof Error ? failure.message : String(failure);
+      }
       // The failed statement left the transaction refusing every statement.
       // Going back to the savepoint is what makes it usable again, so the id
-      // check below it can be asked. If the savepoint is gone, the rollback
-      // ended the transaction before it failed, which the same check reports.
-      let savepointGone = false;
+      // check below it can be asked. If the savepoint is gone, nothing can be
+      // asked: the rollback either ended the transaction before it failed or
+      // released a savepoint from before the rehearsal, and the two cannot be
+      // told apart from here. So that is reported as the first, the careful
+      // answer.
       try {
-        await client.query("ROLLBACK TO SAVEPOINT rollback_rehearsal");
+        await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
       } catch (savepointError) {
         if (check.clientError()) throw savepointError;
-        savepointGone = true;
+        throw endedTransaction(job);
       }
-      if (savepointGone || (await currentTransactionId(client)) !== check.runTransactionId) {
-        throw new ScriptEndedTransactionError(
-          `The rollback of ${scriptLabel(job.scriptName, job.version)} ended this run's transaction ` +
-            `itself (with a COMMIT, END or ROLLBACK the script check did not recognise).`
-        );
-      }
+      if ((await currentTransactionId(client)) !== check.runTransactionId) throw endedTransaction(job);
       return;
     }
 
-    if ((await currentTransactionId(client)) !== check.runTransactionId) {
-      throw new ScriptEndedTransactionError(
-        `The rollback of ${scriptLabel(job.scriptName, job.version)} ended this run's transaction ` +
-          `itself (with a COMMIT, END or ROLLBACK the script check did not recognise).`
-      );
-    }
+    if ((await currentTransactionId(client)) !== check.runTransactionId) throw endedTransaction(job);
     outcome.rollbackCheck = "ok";
     const warned = collector.result();
     if (warned.warnings?.length) outcome.rollbackWarnings = warned.warnings;
   }
-  await client.query("ROLLBACK TO SAVEPOINT rollback_rehearsal");
+
+  // Every rollback that ran had its transaction id checked just above, so
+  // this is still the run's own transaction. If the savepoint is gone all the
+  // same, a rollback released a savepoint from before the rehearsal. The
+  // caller's ROLLBACK undoes everything either way, so this is a rehearsal
+  // that can't be trusted, not a failed dry run.
+  try {
+    await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+  } catch (savepointError) {
+    if (check.clientError()) throw savepointError;
+    outcomes.forEach((outcome) => {
+      if (outcome.rollbackCheck !== "ok") return;
+      outcome.rollbackCheck = "not_checked";
+      outcome.rollbackNote = REHEARSAL_LOST_ITS_PLACE;
+      delete outcome.rollbackWarnings;
+    });
+  }
 }
 
 /**
@@ -1016,6 +1083,28 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
   }
   const targetPool = getPoolForConfig(targetConfig);
 
+  // ─── 4a-2. A retired version is never run ────────────────────────────────
+  //
+  // Retiring a version (POST /api/github/retire) leaves a note beside it in
+  // the registry. Deploy stops offering it, but a screen is a courtesy, so the
+  // rule is kept here: a request that names a retired version is refused, dry
+  // run or real, whichever screen or tool sent it. Asked before the approval is
+  // claimed and before the target is touched. When the registry cannot be read
+  // the run goes on (retiredVersionsInRun says why). Rollback has no such
+  // check: a database that ran a retired version may still undo it.
+  const retiredInRun = await retiredVersionsInRun({
+    owner: gate.principal,
+    database: connRow.database_name,
+    schema: schemaName,
+    versions: queue.map((job) => ({ scriptName: job.scriptName, version: job.version })),
+  });
+  if (retiredInRun.length > 0) {
+    return answerBeforeRun(
+      { code: "version_retired", error: retiredRunMessage(retiredInRun), retired: retiredInRun },
+      { status: 409 }
+    );
+  }
+
   // ─── 4b. Somebody who may not run here needs their own approval ─────────────
   //
   // Somebody whose role may run here just runs: nothing waits for anyone.
@@ -1647,6 +1736,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
       if (clientError()) throw clientError();
       throwIfStopped(entry);
       const brokenRollback = outcomes.find((outcome) => outcome.rollbackCheck === "failed");
+      const uncheckedRollback = outcomes.find((outcome) => outcome.rollbackNote !== undefined);
 
       await client.query("ROLLBACK");
       transactionStarted = false;
@@ -1681,6 +1771,10 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
             ? ` The rollback of ${scriptLabel(brokenRollback.script_name, brokenRollback.version)} ` +
               `failed in the rehearsal: ${brokenRollback.rollbackError ?? "no reason given"}. ` +
               `Fix it before the real run. The real run saves the rollback, and it can't be changed afterwards.`
+            : "") +
+          (uncheckedRollback
+            ? ` The rollback of ${scriptLabel(uncheckedRollback.script_name, uncheckedRollback.version)} ` +
+              `was not checked. ${uncheckedRollback.rollbackNote}`
             : ""),
       });
     }

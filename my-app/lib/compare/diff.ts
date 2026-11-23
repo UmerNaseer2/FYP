@@ -2495,6 +2495,12 @@ function describeSequence(sequence: SequenceSnapshot): string {
     `MAXVALUE ${sequence.maxValue}`,
     `CACHE ${sequence.cacheSize}`,
     sequence.cycles ? "CYCLE" : "NO CYCLE",
+    // A sequence tied to a column that does not count with it: see
+    // SequenceSnapshot.tiedToTable. The tie decides its owner and whether it
+    // is dropped with the column, so two sides that differ in it differ.
+    ...(sequence.tiedToTable
+      ? [`OWNED BY ${sequence.tiedToTable}.${sequence.tiedToColumn}`]
+      : []),
   ].join(" ");
 }
 

@@ -231,11 +231,17 @@ export function TargetPicker({
   const shownSchemas = loading ? [] : rows.filter((name) => query === "" || name.toLowerCase().includes(query));
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Backspace" && search === "" && view === "schemas") {
+    if (event.key === "Backspace") {
       // An empty search box has nothing left to delete, so Backspace steps
-      // back out to the connections, the way a breadcrumb would.
-      event.preventDefault();
-      backToConnections();
+      // back out to the connections, the way a breadcrumb would. Only a fresh
+      // press on a box that was already empty counts: a key held down to clear
+      // the text keeps repeating after the last letter has gone, and that must
+      // not carry the reader out of the step they are in.
+      const wasEmpty = search === "" && event.currentTarget.value === "";
+      if (!event.repeat && wasEmpty && view === "schemas") {
+        event.preventDefault();
+        backToConnections();
+      }
       return;
     }
     if (event.key !== "Enter") return;

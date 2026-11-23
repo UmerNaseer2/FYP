@@ -339,7 +339,7 @@ describe("copying what it printed", () => {
     expect(button).toHaveTextContent("Copy");
   });
 
-  it("leaves the button alone when the browser will not give up the clipboard", async () => {
+  it("says Copy blocked on the button when the browser will not give up the clipboard", async () => {
     // What an insecure context looks like from in here.
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
 
@@ -348,7 +348,12 @@ describe("copying what it printed", () => {
     await copy(button);
 
     // Not "Copied": nothing was. The SQL is still on screen to select by hand.
-    expect(button).toHaveTextContent("Copy");
+    expect(button).toHaveTextContent(/^Copy blocked$/);
+    expect(button).toHaveAttribute("title", "The browser blocked the copy. Select the text and copy it yourself.");
+
+    // It goes back to a plain Copy after a moment.
+    act(() => void jest.advanceTimersByTime(2500));
+    expect(button).toHaveTextContent(/^Copy$/);
   });
 });
 
