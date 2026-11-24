@@ -264,10 +264,9 @@ export function familyVersions(files: ReadonlyArray<RegistryEntry>): FamilyVersi
     if (hasMigration) continue;
     orphanRollbacks[normalizeVersion(rollback.version) ?? rollback.version] = rollback.sha;
   }
-  // A note retires the version it names however either is spelled (v1.0
-  // and v1.0.0 are one version). A note with no migration beside it retires
-  // nothing.
-  const retired = published.filter((version) => notes.some((note) => compareVersions(note, version) === 0));
+  // A note retires the version it names (isRetiredVersion: v1.0 and v1.0.0
+  // are one version). A note with no migration beside it retires nothing.
+  const retired = published.filter((version) => isRetiredVersion(notes, version));
   return { published, orphanRollbacks, retired };
 }
 
@@ -288,18 +287,15 @@ export function retiredNoteVersions(entries: ReadonlyArray<{ name: string; type?
   return entries.map(retiredNoteVersion).filter((version): version is string => version !== null);
 }
 
-/** True when `version` is one of the `retired` versions, however either is spelled. */
+/**
+ * True when `version` is one of the `retired` versions. Matches the way the
+ * retire route writes a note (sameRetireVersion): 1.0 and v1.0.0 are one
+ * version, but 1.0.0-rc1, 1.0.0+build and 1x are not 1.0.0, so a note spelled
+ * loosely by hand never hides a version nobody retired.
+ */
 export function isRetiredVersion(retired: ReadonlyArray<string>, version: string): boolean {
-  return retired.some((other) => compareVersions(other, version) === 0);
-}
-
-/** The retired note in a family folder listing for `version`, or null when it has none. */
-export function findRetiredNote(entries: ReadonlyArray<RegistryEntry>, version: string): RegistryFileRef | null {
-  for (const entry of entries) {
-    const note = retiredNoteVersion(entry);
-    if (note !== null && compareVersions(note, version) === 0) return { name: entry.name, sha: entry.sha };
-  }
-  return null;
+  const bare = (raw: string) => raw.trim().replace(/^v/i, "");
+  return retired.some((other) => sameRetireVersion(bare(other), bare(version)));
 }
 
 // A version a retire request may name: whole numbers joined by single dots,

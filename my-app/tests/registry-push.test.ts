@@ -19,7 +19,6 @@ import {
   familyVersions,
   findExactRetiredNote,
   findRetireTarget,
-  findRetiredNote,
   findVersionFiles,
   githubErrorCode,
   isRetiredVersion,
@@ -255,12 +254,20 @@ describe("retired notes", () => {
     expect(isRetiredVersion(["1.0", "1.2.0"], "1.2")).toBe(true);
     expect(isRetiredVersion(["1.0", "1.2.0"], "1.1.0")).toBe(false);
     expect(isRetiredVersion([], "1.0.0")).toBe(false);
+    expect(isRetiredVersion(["v1.0"], "v1.0.0")).toBe(true);
+  });
+
+  it("never reads a loosely spelled note as another version", () => {
+    expect(isRetiredVersion(["1x"], "1.0.0")).toBe(false);
+    expect(isRetiredVersion(["1.0.0+build"], "1.0.0")).toBe(false);
+    expect(isRetiredVersion(["1.0.0-rc1"], "1.0.0")).toBe(false);
+    expect(isRetiredVersion(["1.0.0"], "1.0.0-rc1")).toBe(false);
   });
 
   it("finds a version's note, with its sha, under another spelling", () => {
-    expect(findRetiredNote(folder, "1.0")).toEqual({ name: "v1.0.0.retired.md", sha: "b" });
-    expect(findRetiredNote(folder, "1.2.0")).toEqual({ name: "v1.2.0.retired.md", sha: "e" });
-    expect(findRetiredNote(folder, "1.1.0")).toBeNull();
+    expect(findExactRetiredNote(folder, "1.0")).toEqual({ name: "v1.0.0.retired.md", sha: "b" });
+    expect(findExactRetiredNote(folder, "1.2.0")).toEqual({ name: "v1.2.0.retired.md", sha: "e" });
+    expect(findExactRetiredNote(folder, "1.1.0")).toBeNull();
   });
 
   it("names a note after its migration's spelling, and reads the name back", () => {

@@ -105,7 +105,7 @@ export const driftHelp: HelpTopic = {
       title: "Drift detail tab",
       body: [
         "Compares a tracked schema's live structure against its expected snapshot, and lets you resolve any drift.",
-        "A schema that is back in sync keeps only the re-check.",
+        "A schema that is back in sync keeps only the re-check, and Stop tracking at the foot of the case.",
         "If AI assistance is switched on, a panel named Explain this drift can describe the changes in plain words.",
       ],
     },

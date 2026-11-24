@@ -75,6 +75,7 @@ does.
 | File | What it is |
 | --- | --- |
 | `SETUP-GUIDE.md` | This guide. |
+| `CHANGES.md` | What changed in each version. |
 | `setup.sh` | Does steps 2 to 5 and 7 in one go, and asks for the values from step 6 ([The quick way](#the-quick-way-one-command)). |
 | `docker-compose.yml` | Runs the app container. The only service; there is no database container. |
 | `example.env` | Every setting the app reads, with notes. Copied to `.env` in step 5. |
@@ -291,8 +292,9 @@ docker load -i ~/schema-studio-download/schema-studio-app-*.tar.gz
 docker image ls schema-studio-app
 ```
 
-You see the image twice, as `handover` and as a 12 character version, both
-with the same IMAGE ID. `docker-compose.yml` uses `handover`. Once loaded,
+You see the image twice, as `handover` and as its version, both with the
+same IMAGE ID. The version is the app's version, then the commit it was built
+from, like `2.1.0-<commit>`. `docker-compose.yml` uses `handover`. Once loaded,
 the download is no longer needed. Its `source/` folder has the code and the
 developer manual; to keep it, move it out first:
 
@@ -632,7 +634,7 @@ in:
 | Who may run migrations here | Leave it as it is. It only decides who may deploy here, and **Read-only** stops everyone. |
 | Application table | Leave it empty. |
 
-Press **Test connection**, then **Save connection**. If it says the address
+Press **Test now** (under Test connection), then **Save connection**. If it says the address
 is private, see [Common problems](#connecting-to-a-database-says-the-address-is-private).
 
 Then try **Compare & Author** on two schemas, and **Take the tour** in the

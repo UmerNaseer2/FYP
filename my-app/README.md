@@ -125,11 +125,14 @@ Every setting is explained in `.env.local.example`. In short:
 
 1. **Connections**: save a PostgreSQL database by host, port, user and
    password, or by URI, and test it.
-2. **Compare**: pick a source and a target schema. The app reads both
+2. **Compare**: pick a source and a target, each in two steps: the
+   connection first, then the schema on it. The app reads both
    catalogs and lists the differences: tables and columns added, dropped and
    changed, and renames found by similarity rather than by name.
 3. **The difference report**: the differences as cards, with the generated
-   SQL and its rollback underneath, ready to edit.
+   SQL and its rollback underneath, ready to edit. A result opens folded.
+   A bar on top of it (Summary, Map, Tables, Script) jumps to each part, and
+   Expand all opens every table card.
 4. **Script Editor**: review and edit the SQL, choose how big a change it is,
    and push it to the GitHub registry as
    `{database}/{schema}/{script}/v{X.Y.Z}.sql`. A version that already exists is
@@ -137,11 +140,13 @@ Every setting is explained in `.env.local.example`. In short:
 5. **Deploy**: pick a target, check it, pick the scripts not yet applied, and
    apply them in a transaction. Each one is written to the `script_patch`
    ledger in the target database. Quick run applies one script straight away.
+   A dry run also tries each rollback and undoes it. An Admin can retire a
+   failed version: Deploy then hides it, and the server refuses to run it.
 6. **Version sync**: pick a schema that is ahead and one that is behind. The
    page reads both ledgers and replays on the second what it is missing.
 7. **Drift**: keep a snapshot of a tracked schema and compare the live schema
    with it, by hand or on a schedule; accept the change or make it the new
-   baseline.
+   baseline. Stop tracking, on Drift and on the Dashboard, ends it.
 8. **Performance**: index and schema advice, an `EXPLAIN` of one query, the
    history of analysed queries, live activity, trends and alert levels.
 9. **Visualizer**: diagrams of two schemas side by side.
@@ -157,7 +162,7 @@ users, roles, the organization, its GitHub registry and AI.
 ## 3. How it is built
 
 One Next.js app: the pages in `app/[org]/(studio)/` get all their data from the
-59 routes in `app/api/`, every route checks the person's permission first, and
+60 routes in `app/api/`, every route checks the person's permission first, and
 the logic lives in `lib/`, one folder per feature. The developer manual has the
 full map, a section per feature listing the files to change, and the rules the
 code follows.
@@ -180,8 +185,9 @@ that never existed. `compareSchemas()` (`lib/compare/diff.ts`) then:
 4. does the same for the columns inside each matched table.
 
 `generateMigration()` (`lib/sql/generate/migration.ts`) writes the script in an
-order where each statement finds what it needs: extensions, collations, types
-and standalone sequences, the functions a new table needs, dropping views that
+order where each statement finds what it needs: extensions, collations, moving
+aside old things that hold a name the script needs (parked as `<name>_old`,
+`name-clashes.ts`), types and standalone sequences, the functions a new table needs, dropping views that
 must be rebuilt, table renames, renames of owned sequences, `CREATE TABLE`,
 functions and procedures, changes to matched tables, dropped tables, indexes,
 foreign keys, triggers, row security, views, indexes and triggers on views,
@@ -206,7 +212,12 @@ extensions nothing uses any more. `generateRollback()`
 
 Compare with rename detection, row-data comparison by count and checksum,
 migration and rollback generation, script review and editing, versioned push to
-the GitHub registry and pull back, pre-flight, dry run, approval of one exact
+the GitHub registry and pull back, a two-step connection then schema picker,
+a folded Compare result with a bar to jump through it, parking a name the
+script needs under `<name>_old`, pre-flight as the first stage of Deploy, a
+dry run that also rehearses each rollback, retiring a failed version (hidden
+on Deploy and refused by the server), Stop tracking on the Dashboard and
+Drift, approval of one exact
 run by a second person, transactional apply, the `script_patch` ledger,
 revert, Quick run, a record of every deploy attempt, tracked schemas and
 snapshots, drift detection, acceptance and re-baselining on a schedule,
@@ -342,7 +353,7 @@ How the answers are kept honest:
 | fetch with UI and API kept apart | Every page gets its data from a route in `app/api/` through `apiFetch` |
 | Tailwind or standard CSS | Tailwind v4 for layout and spacing, plus the hand-written classes in `app/globals.css` and `app/styles/` (section 8) |
 | Docker | A three-stage `my-app/Dockerfile` on the Next.js standalone output, a root `docker-compose.yml` for development, and `deploy/handover/` for running the image beside an existing PostgreSQL (`setup.sh` does it in one command) |
-| Jest unit tests | **The test numbers live in this row only; update them here.** Measured 2026-11-17: 6,561 tests in 251 suites, all passing with a test database set. Without one, 9 suites holding 225 tests skip themselves. Coverage is measured on `lib/` (`collectCoverageFrom` in `jest.config.mjs`): lines 92.35%, statements 90.19%, branches 81.54%, functions 92.96%. Every page is tested: of the 19 `page.tsx` files, the 17 that show something have suites in `tests/page-*.test.tsx` (the 13 studio pages, login, onboarding, the invitation page and the landing page), and the two that only redirect (`/acme` and `/studio`) are covered by `tests/org-redirect.test.ts`. There are also 45 component suites (`tests/component-*.test.tsx`) |
+| Jest unit tests | **The test numbers live in this row only; update them here.** Measured 2026-11-24: 7,084 tests in 270 suites. Without a test database, 6,679 pass and the 13 suites that need one (405 tests) skip themselves; CI sets a test database (`REQUIRE_TEST_DATABASE=1`), so there every suite runs. Coverage (also from 2026-11-17) is measured on `lib/` (`collectCoverageFrom` in `jest.config.mjs`): lines 92.35%, statements 90.19%, branches 81.54%, functions 92.96%. Every page is tested: of the 19 `page.tsx` files, the 17 that show something have suites in `tests/page-*.test.tsx` (the 13 studio pages, login, onboarding, the invitation page and the landing page), and the two that only redirect (`/acme` and `/studio`) are covered by `tests/org-redirect.test.ts`. There are also 46 component suites (`tests/component-*.test.tsx`) |
 
 ---
 

@@ -194,7 +194,7 @@ app/
       connections/  compare/  script-editor/  deploy/  versionsync/
       drift/  history/  performance/  visualizer/  requests/  admin/
       schemas/[id]/           one tracked schema
-  api/                        59 route.ts files, grouped by area (section 3)
+  api/                        60 route.ts files, grouped by area (section 3)
   globals.css                 tokens, Tailwind import, shared classes
   styles/atelier-*.css        one stylesheet per page, plus atelier-system.css
   error.tsx, global-error.tsx, not-found.tsx
@@ -234,7 +234,7 @@ folder is imported file by file.
 | Folder | Holds |
 |---|---|
 | `components/ui/` | The design system: `Button`, `Card`, `Modal`, `Drawer`, `Select`, `Input`, `Pill`, `StatusChip`, `EmptyState`, `ErrorNotice`, `HelpHint`, `Skeleton`, `icons` and the rest. `index.ts` re-exports them |
-| `components/studio/` | Pieces of the studio: the shell (`StudioShell`, `StudioSidebar`, `StudioTopbar`, `nav.tsx`, `CommandBar`, `AccountMenu`, `OrgSwitcher`, `ViewAsSwitcher`, `PageHeader`, `AppTour`) and the feature components named in section 3 |
+| `components/studio/` | Pieces of the studio: the shell (`StudioShell`, `StudioSidebar`, `StudioTopbar`, `nav.tsx`, `CommandBar`, `AccountMenu`, `OrgSwitcher`, `ViewAsSwitcher`, `PageHeader`, `AppTour`, `LogoIntro`), small pieces many pages share (`AskAdmin`, `PillTabs`, `ChangeLevelPill`) and the feature components named in section 3 |
 | `components/studio/visualizer/` | The diagram panes and nodes (React Flow) |
 | `components/admin/` | The Admin page's tabs |
 | `components/help/` | The Help panel and its "Show me" spotlight |
@@ -257,7 +257,7 @@ by working down its row. Paths under `app/[org]/(studio)/` are written as
 - **Routes:** `lineage`, `lineage/schemas`, `lineage/track`, `lineage/drift`, `lineage/audit`, `comparison-sets`, `connections`, `admin/github`
 - **Logic:** `lib/versions/`, `lib/drift/`
 - **Help:** `lib/help/studio.ts`
-- **Permissions:** `dashboard:*`
+- **Permissions:** `dashboard:*`, and `drift:delete` for Stop tracking (a `DELETE` on `lineage`)
 - **Tests:** `page-studio`, `studio-*`
 
 ### Connections
@@ -272,7 +272,8 @@ by working down its row. Paths under `app/[org]/(studio)/` are written as
 ### Compare
 
 - **Page:** `(studio)/compare/page.tsx` (plus `loading.tsx`)
-- **Components:** `DiffReport`, `MigrationWorkbench`, `SummaryMatrix`, `ChangeMap`, `CriticalChanges`, `CompareHistory`, `CompareVersionTimeline`, `ComparisonSetBar`, `DataCompare`, `ExportBar`, `TargetPicker`, `VersionDetectBar`, `CompareSummaryPanel` (AI)
+- **Components:** `DiffReport`, `MigrationWorkbench`, `SummaryMatrix`, `ChangeMap`, `CriticalChanges`, `CompareHistory`, `CompareVersionTimeline`, `ComparisonSetBar`, `DataCompare`, `ExportBar`, `TargetPicker`, `CompareJumpBar`, `TableIndex`, `ScriptFullScreen`, `VersionDetectBar`, `CompareSummaryPanel` (AI)
+- **Layout:** `TargetPicker` asks in two steps: first the connection, then the schema on it. Each result opens folded. `CompareJumpBar` is the bar that stays on top of a result, with Summary, Map, Tables and Script. `TableIndex` (inside `DiffReport`) lists the tables as chips, with Expand all and Collapse all
 - **Routes:** `compare`, `compare/version-history`, `comparison-sets`, `schema/snapshot`, `compare/summary` (AI)
 - **Logic:** `lib/compare/`, `lib/postgres/`, `lib/sql/generate/`
 - **Help:** `lib/help/compare.ts`
@@ -291,10 +292,10 @@ by working down its row. Paths under `app/[org]/(studio)/` are written as
 
 ### Deploy
 
-- **Page:** `(studio)/deploy/page.tsx`, with its parts beside it: `QuickRun.tsx`, `RunPanel.tsx`, `RunStage.tsx`, `RunTimeline.tsx`, `PreflightCards.tsx`, `PendingCard.tsx`, `MigRow.tsx`, `RollbackCard.tsx`, `VerifyStage.tsx`, `ShipChecklist.tsx`, `DriftPanel.tsx`, `helpers.ts`, `row-notes.ts`, `types.ts`
+- **Page:** `(studio)/deploy/page.tsx`, with its parts beside it: `QuickRun.tsx`, `RunPanel.tsx`, `RunStage.tsx`, `RunTimeline.tsx`, `PreflightCards.tsx`, `PendingCard.tsx`, `MigRow.tsx`, `RollbackCard.tsx`, `RetireVersionDialog.tsx`, `VerifyStage.tsx`, `ShipChecklist.tsx`, `DriftPanel.tsx`, `helpers.ts`, `row-notes.ts`, `types.ts`
 - **Components:** `ApprovalPanel`, `RiskGate`, `VersionTimeline`, `TargetPicker`, `MigrationReviewPanel` and `AiPanel` (AI)
 - **Routes:** `scripts/preflight`, `scripts/apply`, `scripts/cancel`, `scripts/revert`, `scripts/attempts`, `deploy/approvals`, `deploy/approvals/[id]`, `github/pull`, `github/retire`, `lineage/drift`, `scripts/review` (AI)
-- **Logic:** `lib/deploy/`, `lib/versions/script-status.ts`, `lib/connections/access.ts`
+- **Logic:** `lib/deploy/`, `lib/versions/script-status.ts`, `lib/connections/access.ts`, `lib/github/retired-versions.ts`
 - **Help:** `lib/help/deploy.ts`
 - **Permissions:** `deploy:*`, `approvals:*`, and `scripts:delete` to retire a version
 - **Tests:** `page-deploy`, `apply-*`, `approvals-*`, `deploy-*`, `preflight-*`, `quick-*`, `revert-*`, `rollback-*`, `run-*`
@@ -316,7 +317,7 @@ by working down its row. Paths under `app/[org]/(studio)/` are written as
 - **Routes:** `lineage`, `lineage/[id]`, `lineage/lookup`, `lineage/audit`, `lineage/drift`, `lineage/acknowledge`, `lineage/rebaseline`, `lineage/schedule`, `internal/drift-tick`, `lineage/drift/explain` (AI)
 - **Logic:** `lib/drift/`, `lib/versions/lineage-db.ts`; the scheduler starts in `instrumentation.ts`
 - **Help:** `lib/help/drift.ts`, `lib/help/schema-details.ts`
-- **Permissions:** `drift:*` (the schema page also opens with `dashboard:read`)
+- **Permissions:** `drift:*` (the schema page also opens with `dashboard:read`). Stop tracking, on Drift and on the Dashboard, needs `drift:delete`
 - **Tests:** `page-drift`, `page-schema-detail`, `drift-*`, `lineage-*`, `rebaseline-*`
 
 ### History
@@ -331,7 +332,7 @@ by working down its row. Paths under `app/[org]/(studio)/` are written as
 ### Performance
 
 - **Page:** `(studio)/performance/page.tsx`
-- **Components:** `PerfAdviceList`, `PerfTargetPicker`, `QueryAnalyzer`, `PlanTree`, `ScoreBadge`, `QueryHistoryPanel`, `LiveActivity`, `SchemaTrends`, `AlertThresholds`, `ThresholdBanner`
+- **Components:** `PerfAdviceList`, `PerfTargetPicker`, `QueryAnalyzer`, `PlanTree`, `FindingCard`, `FixScriptBuilder`, `ScoreBadge`, `QueryHistoryPanel`, `LiveActivity`, `SchemaTrends`, `AlertThresholds`, `ThresholdBanner`
 - **Routes:** `performance/advice`, `performance/analyze`, `performance/history`, `performance/activity`, `performance/metrics`, `performance/thresholds`
 - **Logic:** `lib/performance/` (`advice/` and `query-analysis/` are folders of their own)
 - **Help:** `lib/help/performance.ts`
@@ -635,9 +636,12 @@ on it.
    and types first, tables, then keys, views, grants, and the drops last).
    `generateRollback()` (`rollback.ts`) writes the script that undoes it.
    Two things keep one refused statement from undoing a whole run:
-   `name-clashes.ts` first moves an index, key or sequence out of the way
-   when the target still uses a name the script creates on something else,
-   and an owner change sits in a DO block that skips it with a warning when
+   `name-clashes.ts` first moves an index, key, sequence or table out of the
+   way when the target still uses a name the script creates on something
+   else. A thing the script drops is parked under `<name>_old`, and its drop
+   further down uses the parked name. Safe mode keeps old tables and columns,
+   so there the parked things stay, and the rollback gives each one its name
+   back. An owner change sits in a DO block that skips it with a warning when
    the login may not give the object away (`ownerStatement` in
    `privileges.ts`). PostgreSQL gives an object only to a role that may
    create in its schema, so the schema's own grants run before every owner
@@ -649,7 +653,8 @@ on it.
 ### Deploy
 
 1. **Pre-flight** (`scripts/preflight`) checks the target can be reached and
-   which versions it already has.
+   which versions it already has. It is the first of the Deploy page's three
+   stages (Pre-flight, Run, Verify), drawn by `PreflightCards.tsx`.
 2. **Apply** (`scripts/apply`) checks permission, the connection's run setting
    and any approval, then runs each script in one transaction with a lock wait
    cap, a time cap and the target schema first on the search path
@@ -659,6 +664,12 @@ on it.
    while a script runs are kept on that version's outcome
    (`lib/deploy/run-warnings.ts`: warnings, not notices, at most 20, one line each),
    and Deploy and Quick run show them under the version.
+   A dry run runs the same scripts and then undoes them. It also tries each
+   version's rollback in a transaction of its own and undoes that too
+   (`rehearseRollbacks` in the apply route). A rollback that cannot be judged
+   there, such as one that calls `setval`, is reported as "not checked" with
+   the reason (`lib/deploy/rollback-rehearsal.ts`). What happens to a rollback
+   is written on its outcome, and the dry run still succeeds.
 3. **Revert** (`scripts/revert`) runs a version's rollback the same way.
 4. **Retire** (`github/retire`, permission `scripts:delete`) adds one note,
    `v<version>.retired.md`, beside a version in the GitHub registry. Like a
@@ -668,9 +679,15 @@ on it.
    it out of what they offer, so the versions after a failed one can run. The
    `.sql` files stay, so the number stays taken and a rollback still works.
    Deleting the note in GitHub undoes it, and older copies of the app skip
-   the note because it is not a `.sql` file. The apply route never reads
-   GitHub, so retiring is about what the page offers, the same as the order
-   of versions.
+   the note because it is not a `.sql` file. Hiding is not enough, because a
+   request can be sent straight to the apply route. So the apply route asks
+   `retiredVersionsInRun()` (`lib/github/retired-versions.ts`) before it runs
+   anything, and refuses a run that names a retired version with HTTP 409
+   (`version_retired`), dry run or real. The check goes by each script name
+   and version in the run, inside the folder of the run's database and
+   schema. If GitHub is not set up or cannot be read, the check answers
+   "none retired" and logs the error, so a GitHub outage does not block a
+   run. Revert has no such check.
 5. **Version sync** reads the ledgers of two schemas and replays on the target
    what the source has and the target is missing.
 
@@ -841,15 +858,16 @@ tidying, not a fix.
 
 | File | Lines | What it holds |
 |---|---|---|
-| `lib/compare/diff.ts` | about 3,000 | The comparison engine: scoring, matching, every object kind |
-| `(studio)/deploy/page.tsx` | about 2,950 | The Deploy page's state and stages (its parts are already beside it) |
-| `(studio)/connections/page.tsx` | about 2,250 | The Connections page and its form |
-| `app/api/scripts/apply/route.ts` | about 2,000 | Applying scripts, with every check before it |
+| `lib/compare/diff.ts` | about 3,200 | The comparison engine: scoring, matching, every object kind |
+| `(studio)/deploy/page.tsx` | about 3,200 | The Deploy page's state and stages (its parts are already beside it) |
+| `(studio)/connections/page.tsx` | about 2,300 | The Connections page and its form |
+| `app/api/scripts/apply/route.ts` | about 2,250 | Applying scripts, with every check before it |
+| `(studio)/versionsync/page.tsx` | about 2,000 | Version sync |
 | `lib/db/models.ts` | about 1,900 | All 28 table definitions |
+| `components/studio/DiffReport.tsx` | about 1,900 | The difference cards |
 | `(studio)/script-editor/page.tsx` | about 1,850 | The Script Editor |
-| `(studio)/versionsync/page.tsx` | about 1,800 | Version sync |
-| `components/studio/DiffReport.tsx` | about 1,750 | The difference cards |
-| `(studio)/studio/page.tsx` | about 1,600 | The Dashboard |
+| `(studio)/studio/page.tsx` | about 1,650 | The Dashboard |
+| `(studio)/deploy/QuickRun.tsx` | about 1,500 | Quick run, one of the Deploy page's parts |
 | `lib/compare/run.ts` | about 1,500 | Running one comparison for the route |
 
 A good split follows the one used for the Deploy page: parts used only by that

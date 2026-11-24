@@ -263,11 +263,13 @@ jobs:
       - uses: actions/checkout@v4
 
       # The image the download carries, under both of its names: "handover",
-      # which docker-compose.yml runs, and the commit it was built from.
+      # which docker-compose.yml runs, and its version: the app's version from
+      # my-app/package.json, then the commit it was built from (2.1.0-<commit>).
       - name: Build the image
         run: |
-          echo "VERSION=${GITHUB_SHA::12}" >> "$GITHUB_ENV"
-          docker build --tag schema-studio-app:handover --tag "schema-studio-app:${GITHUB_SHA::12}" my-app
+          VERSION="$(jq -r .version my-app/package.json)-${GITHUB_SHA::12}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          docker build --tag schema-studio-app:handover --tag "schema-studio-app:$VERSION" my-app
 
       # sql/02 is made from the image. A change to the app's tables without a
       # new sql/02 committed stops the run here.
