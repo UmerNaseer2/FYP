@@ -294,7 +294,7 @@ docker image ls schema-studio-app
 
 You see the image twice, as `handover` and as its version, both with the
 same IMAGE ID. The version is the app's version, then the commit it was built
-from, like `2.1.0-<commit>`. `docker-compose.yml` uses `handover`. Once loaded,
+from, like `2.1.1-<commit>`. `docker-compose.yml` uses `handover`. Once loaded,
 the download is no longer needed. Its `source/` folder has the code and the
 developer manual; to keep it, move it out first:
 

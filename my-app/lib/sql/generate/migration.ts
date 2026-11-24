@@ -1,6 +1,7 @@
 // generateMigration(): the entry point. Calls the other parts and lays their
 // statements out in the order the script runs.
 
+import { renamedTableSeverity } from "../../compare/diff";
 import type { CompareReport, TableMatch } from "../../compare/types";
 import { ownedSequenceRenamePairs, ownedSequenceRenameStatement, possibleTableRenameNote } from "./alter-helpers";
 import { alterStatementsForMatch } from "./alter-table";
@@ -219,9 +220,9 @@ export function buildMigration(
     if (!match.exact) {
       statements.push({
         sql: `ALTER TABLE IF EXISTS ${q(match.right.name)} RENAME TO ${q(match.left.name)};`,
-        description: `Rename table "${match.right.name}" → "${match.left.name}" (${match.score}% similarity — verify this is a rename and not two unrelated tables)`,
+        description: `Rename table "${match.right.name}" → "${match.left.name}", rows kept (${match.score}% alike; check this is one table renamed and not two unrelated tables)`,
         kind: "RENAME_TABLE",
-        severity: "breaking",
+        severity: renamedTableSeverity(),
         tableName: match.right.name,
         destructive: false,
       });

@@ -10,6 +10,7 @@ import {
   describeRowSecurity,
   droppedColumnSeverity,
   objectDiffSeverity,
+  renamedTableSeverity,
 } from "@/lib/compare/diff";
 import type {
   ColumnChange,
@@ -22,7 +23,7 @@ import type {
   TableMatch,
   TableSnapshot,
 } from "@/lib/compare/types";
-import { CheckIcon } from "@/components/ui/icons";
+import { CheckIcon, PencilIcon } from "@/components/ui/icons";
 import { ChangeLevelPill } from "@/components/studio/ChangeLevelPill";
 import { HelpHint } from "@/components/ui/HelpHint";
 import { TableIndex, type TableIndexGroup } from "@/components/studio/TableIndex";
@@ -649,7 +650,11 @@ function matchLevel(match: TableMatch): "breaking" | "additive" {
   const breakingObject = match.objectDiffs.some(
     (d) => objectDiffSeverity(d) === "breaking",
   );
-  return breakingColumn ||
+  // The script's RENAME TO is breaking, so a table whose only change was its
+  // name wore "additive" above a statement graded breaking.
+  const renameGrade = match.exact ? "safe" : renamedTableSeverity();
+  return renameGrade === "breaking" ||
+    breakingColumn ||
     breakingNewCol ||
     droppedColumnGrade === "breaking" ||
     breakingConstraint ||
@@ -1099,6 +1104,11 @@ function ChangedTableCard({
   );
   const renamedColumns = match.columnMatches.filter((c) => !c.exact);
   const constraintDiffs = match.constraintDiffs;
+  const drift = sides === "expected-live";
+  // A name reads old → new in the direction this page reads (see ReportSides).
+  const [oldName, newName] = drift
+    ? [match.left.name, match.right.name]
+    : [match.right.name, match.left.name];
 
   return (
     <details className="table-group" open={open} data-table-card={`chg:${match.left.name}`}>
@@ -1107,20 +1117,28 @@ function ChangedTableCard({
         <span className="name">
           {match.exact ? (
             match.left.name
-          ) : sides === "expected-live" ? (
-            <>
-              <s>{match.left.name}</s> → {match.right.name}
-            </>
           ) : (
+            // The old name is muted, never struck: a strike read as a drop
+            // ("is it trying to drop or rename my table?") while the script
+            // renames the table and keeps every row.
             <>
-              <s>{match.right.name}</s> → {match.left.name}
+              <span className="rename-old">{oldName}</span>
+              <span className="rename-arrow">→</span>
+              {newName}
             </>
           )}
         </span>
         {!match.exact && (
-          <span className="pill pill-drift">
-            <span className="dot" />
-            renamed · {match.score}%
+          <span
+            className="pill pill-drift rename-pill"
+            title={
+              drift
+                ? "The live database has this table under a new name"
+                : "This table is renamed, not dropped, so its rows stay"
+            }
+          >
+            <PencilIcon size={11} strokeWidth={2.4} aria-hidden="true" />
+            {drift ? "Renamed · same table" : "Renamed · rows kept"}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -1128,6 +1146,16 @@ function ChangedTableCard({
           <LevelPill level={level} />
         </div>
       </summary>
+
+      {!match.exact && (
+        <TableRenameNote
+          oldName={oldName}
+          newName={newName}
+          score={match.score}
+          sides={sides}
+          dropMode={dropMode}
+        />
+      )}
 
       {/* Columns */}
       {(match.columnsOnlyInA.length > 0 ||
@@ -1190,19 +1218,23 @@ function ChangedTableCard({
       {/* Confirmed column renames (already accepted by the matcher) */}
       {renamedColumns.length > 0 && (
         <div className="obj-group">
-          <ObjHeader label="Renamed columns" />
+          <ObjHeader
+            label="Renamed columns"
+            note={
+              drift
+                ? "The live database has these under new names."
+                : dropMode === "none"
+                  ? "A sync renames these, so their values stay."
+                  : "The script renames these, so their values stay."
+            }
+          />
           {renamedColumns.map((cm) => (
             <DiffLine key={`r-${cm.right.name}`} kind="chg" tag="rename">
-              {sides === "expected-live" ? (
-                <>
-                  <s>{cm.left.name}</s> → <b>{cm.right.name}</b>
-                </>
-              ) : (
-                <>
-                  <s>{cm.right.name}</s> → <b>{cm.left.name}</b>
-                </>
-              )}{" "}
-              <span className="muted">· {columnMatchPercent(cm.score)}% match, verify</span>
+              {/* Muted, not struck, for the same reason as the table name. */}
+              <span className="rename-old">{drift ? cm.left.name : cm.right.name}</span>
+              {" → "}
+              <b>{drift ? cm.right.name : cm.left.name}</b>{" "}
+              <span className="muted">· {columnMatchPercent(cm.score)}% alike</span>
               {cm.changes.length > 0 && (
                 <span className="muted">
                   {" "}
@@ -1359,6 +1391,62 @@ function listWithCap(names: string[], cap: number): string {
   return `${names.slice(0, cap).join(", ")} and ${names.length - cap} more`;
 }
 
+/**
+ * What an accepted table rename does, at the top of its card.
+ *
+ * The header used to say only "renamed · 87%", so a reader could not tell a
+ * rename from a drop, or what the 87% measured. This says what runs, what
+ * happens to the rows and why the two were paired. On /drift nothing runs, so
+ * it says what the live database has instead.
+ */
+function TableRenameNote({
+  oldName,
+  newName,
+  score,
+  sides,
+  dropMode,
+}: {
+  oldName: string;
+  newName: string;
+  score: number;
+  sides: ReportSides;
+  dropMode: DropMode;
+}) {
+  const why = (
+    <>
+      the names nearly match and the two tables are {score}% alike in name,
+      columns and keys
+    </>
+  );
+  return (
+    <div className="rename-note" role="note">
+      <span className="rename-note__icon" aria-hidden="true">
+        <PencilIcon size={14} strokeWidth={2.4} />
+      </span>
+      <div className="min-w-0">
+        <div className="rename-note__title">Same table, new name</div>
+        <p className="rename-note__text">
+          {sides === "expected-live" ? (
+            <>
+              The live database has <code>{oldName}</code> as <code>{newName}</code>.
+              It reads as one table renamed, not a new table and a dropped one:{" "}
+              {why}.
+            </>
+          ) : (
+            <>
+              {dropMode === "none" ? "A sync renames" : "The script renames"}{" "}
+              <code>{oldName}</code> to <code>{newName}</code> with{" "}
+              <code>ALTER TABLE … RENAME TO</code>, so its rows stay and nothing is
+              dropped. They were paired because {why}. Code that still uses{" "}
+              <code>{oldName}</code> needs the new name.
+            </>
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /** Dashed "possible rename" suggestion with similarity score. */
 function RenameChip({
   candidate,
@@ -1370,8 +1458,8 @@ function RenameChip({
   dropMode: DropMode;
 }) {
   // The struck-through name is the one that already exists on the side being
-  // read as "before", exactly like the confirmed-rename line in
-  // ChangedTableCard. This chip used to print source → target while that line
+  // read as "before", the same way round as the confirmed-rename line in
+  // ChangedTableCard (which mutes it instead, since that rename keeps it). This chip used to print source → target while that line
   // printed target → source, so the same card offered two renames pointing
   // opposite ways.
   const [before, after] =

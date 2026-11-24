@@ -823,6 +823,16 @@ export function droppedColumnSeverity(): ChangeSeverity {
 }
 
 /**
+ * A table matched under a new name. The rename keeps every row, but it is
+ * breaking all the same: anything that names the old table as a string (a
+ * view body, a saved query, application code) stops working once it runs.
+ * The script grades its RENAME TO with this, and so does the card's pill.
+ */
+export function renamedTableSeverity(): ChangeSeverity {
+  return "breaking";
+}
+
+/**
  * A matched pair of columns: the worst of the differences between them.
  *
  * A non-exact match is a rename, and that is breaking on its own even when no

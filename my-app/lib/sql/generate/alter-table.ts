@@ -118,7 +118,7 @@ export function alterStatementsForMatch(
           tableColumnQuery(tName, colMatch.left.name),
           `ALTER TABLE ${q(tName)} RENAME COLUMN ${q(colMatch.right.name)} TO ${q(colMatch.left.name)};`
         ),
-        description: `Rename column "${colMatch.right.name}" → "${colMatch.left.name}" in "${tName}" (${columnMatchPercent(colMatch.score)}% match — verify this is a rename before running)`,
+        description: `Rename column "${colMatch.right.name}" → "${colMatch.left.name}" in "${tName}" (${columnMatchPercent(colMatch.score)}% alike; check this is a rename before running)`,
         kind: "RENAME_COLUMN",
         severity: "breaking",
         tableName: tName,

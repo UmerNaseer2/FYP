@@ -540,3 +540,77 @@ describe("folding the cards, as Compare asks", () => {
     expect(container.querySelector<HTMLDetailsElement>('[data-table-card="chg:orders"]')!.open).toBe(true);
   });
 });
+
+describe("a table matched as a rename", () => {
+  afterEach(cleanup);
+
+  const cols = [
+    column("id", { typeDisplay: "integer", nullable: false }),
+    column("invoice_id", { typeDisplay: "integer", nullable: false }),
+    column("amount", { typeDisplay: "numeric(10,2)" }),
+    column("description", { typeDisplay: "text" }),
+  ];
+  // The source calls it invoice_lines; the target still has invoice_line.
+  const renamed = () =>
+    compareSchemas(schema([table("invoice_lines", cols)]), schema([table("invoice_line", cols)]));
+  const card = (container: HTMLElement) =>
+    container.querySelector<HTMLDetailsElement>("details[data-table-card]")!;
+
+  it("is matched as a rename, so these tests read the right card", () => {
+    const report = renamed();
+    expect(report.matchedTables).toHaveLength(1);
+    expect(report.matchedTables[0].exact).toBe(false);
+  });
+
+  it("says on Compare that the script keeps the rows, and never strikes the old name", () => {
+    const { container } = render(<DiffReport report={renamed()} allowDataLoss={false} />);
+    const header = card(container).querySelector("summary")!;
+    expect(header).toHaveTextContent("invoice_line→invoice_lines");
+    expect(header).toHaveTextContent("Renamed · rows kept");
+    // A struck name read as a drop.
+    expect(header.querySelector("s")).toBeNull();
+    // The script grades RENAME TO breaking, so the pill has to agree.
+    expect(header).toHaveTextContent("breaking");
+    expect(header).not.toHaveTextContent("additive");
+
+    const note = within(card(container)).getByRole("note");
+    expect(note).toHaveTextContent("Same table, new name");
+    expect(note).toHaveTextContent(
+      "The script renames invoice_line to invoice_lines with ALTER TABLE … RENAME TO, so its rows stay and nothing is dropped.",
+    );
+    expect(note).toHaveTextContent("Code that still uses invoice_line needs the new name.");
+  });
+
+  it("says the same with the drops switched on, since a rename is never a drop", () => {
+    const { container } = render(<DiffReport report={renamed()} allowDataLoss />);
+    expect(within(card(container)).getByRole("note")).toHaveTextContent("so its rows stay and nothing is dropped");
+  });
+
+  it("says on Drift what the live database has, and claims no script", () => {
+    const report = compareSchemas(
+      schema([table("invoice_line", cols)]),
+      schema([table("invoice_lines", cols)]),
+    );
+    const { container } = render(<DiffReport report={report} sides="expected-live" />);
+    const header = card(container).querySelector("summary")!;
+    expect(header).toHaveTextContent("invoice_line→invoice_lines");
+    expect(header).toHaveTextContent("Renamed · same table");
+    const note = within(card(container)).getByRole("note");
+    expect(note).toHaveTextContent("The live database has invoice_line as invoice_lines.");
+    expect(note).not.toHaveTextContent("script");
+  });
+
+  it("does not show the note on a table that kept its name", () => {
+    const { container } = render(
+      <DiffReport
+        report={compareSchemas(
+          schema([table("orders", [...cols, column("note", { typeDisplay: "text" })])]),
+          schema([table("orders", cols)]),
+        )}
+        allowDataLoss={false}
+      />,
+    );
+    expect(within(card(container)).queryByRole("note")).toBeNull();
+    expect(card(container).querySelector("summary")).not.toHaveTextContent("Renamed");
+  });
+});

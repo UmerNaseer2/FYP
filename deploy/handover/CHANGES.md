@@ -3,6 +3,18 @@
 The version shows beside the app's name at the top of the left sidebar, and
 in the image's name (`docker image ls schema-studio-app`).
 
+## 2.1.1
+
+- **Renamed tables say what happens.** On Compare, a table matched under a
+  new name shows the old name greyed out (not struck through) and a
+  "Renamed · rows kept" label. Opening it explains that the script renames
+  the table with ALTER TABLE … RENAME TO, so no rows are lost, and that code
+  using the old name needs the new one. Drift says "Renamed · same table".
+- A table whose only change is its name is graded breaking, the same grade
+  the script gives the rename.
+- A table card's header wraps on a narrow screen instead of squeezing its
+  counts.
+
 ## 2.1.0
 
 Everything here came from the client test of 2.0.0 and the checks that
