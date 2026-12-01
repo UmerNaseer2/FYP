@@ -4,7 +4,7 @@
 // Layout: <database>/<schema>/<script_name>/v<version>.sql, with its rollback
 // beside it as v<version>.down.sql, inside the caller's organization's folder:
 // the repository root for the default organization, orgs/<id>/ for any other
-// (lib/registry-paths.ts says why). Each <script_name>/ folder is the project
+// (lib/github/registry-paths.ts says why). Each <script_name>/ folder is the project
 // diagram's "folder of versions"; the database and schema levels exist because
 // Deploy scopes the registry by them. The organization comes from the signed-in
 // session, never from the request, so nobody can write into another
@@ -353,7 +353,7 @@ async function pushNewVersion(config: GitHubConfig, input: NormalPush, files: Re
   //    not be read back from: the registry is read through the contents API,
   //    which returns files and not history, so a pulled script arrived with no
   //    note and Deploy had nothing to record in script_patch.description. In
-  //    the file it travels with the script — see lib/change-note.ts.
+  //    the file it travels with the script — see lib/versions/change-note.ts.
   const migrationName = migrationFileName(version);
   const migrationUrl = contentsFileUrl(
     config,
@@ -579,7 +579,7 @@ export async function POST(req: NextRequest) {
   const gate = await requirePermission("scripts:create");
   if (!gate.ok) return gate.response;
 
-  // 2. The organization's GitHub settings (lib/github-config.ts), read now
+  // 2. The organization's GitHub settings (lib/github/config.ts), read now
   //    rather than when the module loads, so a changed setting is picked up
   //    (and a test can fake it). The message names missing keys, never
   //    values, and never the token.

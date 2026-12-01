@@ -7,7 +7,7 @@
 // Deploy (the GitHub registry against the database) all ask the same
 // question: which versions does each side have, and where is each one now?
 // This draws the answer the same way on all three. The screen builds the rows
-// with mergeTimelines (lib/version-timeline.ts) and hands them over; this
+// with mergeTimelines (lib/versions/timeline.ts) and hands them over; this
 // component only draws them. It fetches nothing and decides nothing.
 //
 // One row per version, newest first, grouped by script group:
@@ -24,7 +24,7 @@
 
 import { Fragment, useId, useState, type ReactNode } from "react";
 import type { ChangeLevel } from "@/lib/change-level";
-import { shortUtcDate } from "@/lib/format-date";
+import { shortUtcDate, utcStamp } from "@/lib/format-date";
 import {
   displayVersion,
   headVersionOf,
@@ -92,6 +92,7 @@ const STATUS_PILL: Record<TimelineStatus["tone"], string> = {
   applied: "pill-sync",
   pending: "pill-pending",
   skipped: "pill-drift",
+  retired: "pill-neutral",
   "rolled-back": "pill-neutral",
   failed: "pill-break",
 };
@@ -192,8 +193,8 @@ function SideCell({ row, side, label }: { row: TimelineRow; side: Side; label: s
             className="vtl__when"
             title={
               entry.appliedBy
-                ? `Applied ${fmtDate(entry.appliedAt)} by ${entry.appliedBy}`
-                : `Applied ${fmtDate(entry.appliedAt)}. This row does not record who ran it.`
+                ? `Applied ${utcStamp(entry.appliedAt) || fmtDate(entry.appliedAt)} by ${entry.appliedBy}`
+                : `Applied ${utcStamp(entry.appliedAt) || fmtDate(entry.appliedAt)}. This row does not record who ran it.`
             }
           >
             {fmtDate(entry.appliedAt)}

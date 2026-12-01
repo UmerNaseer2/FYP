@@ -2,7 +2,7 @@
 //
 // The client asked at the 22 September review for an admin to be able to say,
 // for every role and every feature, which of create, read, update and delete
-// that role may do. lib/permissions.ts is the one list of those permissions,
+// that role may do. lib/roles/permissions.ts is the one list of those permissions,
 // and every route, screen and the admin grid reads it. Three things here would
 // be easy to break without noticing:
 //
@@ -59,6 +59,7 @@ const AGREED_GRID: Record<string, "viewer" | "editor" | "admin"> = {
   "comparison_sets:delete": "editor",
   "scripts:create": "editor",
   "scripts:read": "viewer",
+  "scripts:delete": "admin",
   "deploy:read": "viewer",
   "deploy:run": "editor",
   "approvals:create": "editor",

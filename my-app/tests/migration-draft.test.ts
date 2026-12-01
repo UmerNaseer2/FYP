@@ -1,6 +1,6 @@
 /**
  * The hand-over from a Performance tab to the Script Editor
- * (lib/migration-draft.ts).
+ * (lib/versions/migration-draft.ts).
  *
  * sessionStorage belongs to the browser, so each test puts a stand-in window
  * on globalThis: one whose storage works, one whose storage refuses every

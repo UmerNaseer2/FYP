@@ -16,7 +16,7 @@ export const versionsyncHelp: HelpTopic = {
     { text: "Read Missing on the Target. It lists the versions the Source has and the Target lacks, in the order the Source ran them.", target: anchor("sync-missing", ".vs-hist") },
     "Press a Run button. It replays from the top of the list down to its own row, because a later version may depend on an earlier one. Run all replays the whole list.",
     "Check the Replay dialog. Nothing has run yet. It shows what runs, in order, with a warning for each risk you should read first.",
-    "Press Dry run to rehearse. The scripts run and are then rolled back, so nothing is written.",
+    "Press Dry run to rehearse. The scripts run and are then rolled back, so nothing is written. Each version's rollback is tried too, and one that fails is reported.",
     "Press Replay to do it for real. If your role may not run migrations on the Target, ask an Admin to approve that exact replay, and then you can run it once.",
   ],
   terms: [
@@ -47,6 +47,11 @@ export const versionsyncHelp: HelpTopic = {
         "The Target has versions the Source does not. A replayed script may clash with the Target's own changes, and nothing is merged automatically.",
     },
     {
+      term: "Retired",
+      meaning:
+        "A version that was retired on Deploy. It can't be run on a database, so its row has no Run button and a replay stops before it.",
+    },
+    {
       term: "Without stored SQL",
       meaning: "A version that was applied before the app kept its SQL. There is no script to run, so it cannot be replayed.",
     },
@@ -65,12 +70,16 @@ export const versionsyncHelp: HelpTopic = {
       fix: "That version has no stored SQL or is out of order, and the versions after it wait behind it. Replay the versions before it first. If the GitHub registry still has it, deploy it to the Target from Deploy.",
     },
     {
+      problem: "A version is marked Retired and has no Run button.",
+      fix: "It was retired on Deploy, and the server refuses to run a retired version. Replay the versions before it. To bring it back, delete its retired note in GitHub, then reload this page.",
+    },
+    {
       problem: "A change you want is under Cannot be replayed forward.",
       fix: "Write it as a new version in the Script Editor and deploy it.",
     },
     {
-      problem: "The page says the schemas have diverged.",
-      fix: "Open each version listed there and read its script before you replay anything.",
+      problem: "The page says the Target has versions the Source doesn't.",
+      fix: "That is normal when the Target got them from Deploy and the Source was changed by hand, which records no version. Version Sync never runs or undoes them. Open each one listed there to read its script, and use Compare & Author to check whether the two schemas match.",
     },
     {
       problem: "Dry run and Replay stay off in the dialog.",

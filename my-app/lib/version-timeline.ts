@@ -19,12 +19,12 @@
 // the same rule.
 import { normalizeChangeLevel, type ChangeLevel } from "./change-level";
 import { louderChangeType } from "./change-type";
-import { vLabel } from "./rollback-plan";
+import { vLabel } from "@/lib/rollback-plan";
 import { compareVersions, highestVersion, looksLikeVersion, versionKey } from "./script-status";
 // Type-only: version-detection opens database connections, and a value import
 // from it would drag `pg` into the browser bundle.
-import type { NewerSide } from "./version-detection";
-import type { LedgerEntry as SyncLedgerEntry } from "./version-sync";
+import type { NewerSide } from "@/lib/version-detection";
+import type { LedgerEntry as SyncLedgerEntry } from "@/lib/version-sync";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -62,7 +62,7 @@ export type TimelineEntry = {
 /** A status word for one side of a row, such as Deploy's Applied / Pending / Skipped. */
 export type TimelineStatus = {
   text: string;
-  tone: "applied" | "pending" | "skipped" | "rolled-back" | "failed";
+  tone: "applied" | "pending" | "skipped" | "retired" | "rolled-back" | "failed";
   /** The sentence that explains the word, shown as a tooltip. */
   title?: string;
 };

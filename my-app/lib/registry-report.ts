@@ -1,7 +1,7 @@
 // What the apply route says about the GitHub registry, and how a screen reads it.
 //
 // Spec feature 07: "Automatically push approved scripts to GitHub." The writing
-// is in lib/registry-archive, which only runs on the server — it holds a GitHub
+// is in lib/github/registry-archive, which only runs on the server — it holds a GitHub
 // token and reaches for Buffer. This module is the half both sides need: the
 // shape of the answer, and the two sentences a screen shows about it.
 //

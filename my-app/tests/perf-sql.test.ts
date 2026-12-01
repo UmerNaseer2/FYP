@@ -1,5 +1,5 @@
 /**
- * The SQL helpers both performance tabs print with (lib/perf-sql.ts).
+ * The SQL helpers both performance tabs print with (lib/performance/sql.ts).
  *
  * Small, but everything a person pastes into a server goes through them, so a
  * mistake here is a statement that fails, or one that names a different

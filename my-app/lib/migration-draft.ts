@@ -26,8 +26,8 @@
 // to copy or download the script instead, which need no storage.
 // ---------------------------------------------------------------------------
 
-import { MAX_MIGRATION_DESCRIPTION } from "./perf-sql";
-import { hasExecutableSql, splitStatements } from "./sql-guard";
+import { MAX_MIGRATION_DESCRIPTION } from "@/lib/perf-sql";
+import { hasExecutableSql, splitStatements } from "@/lib/sql-guard";
 
 /** The one key the draft is kept under. */
 export const MIGRATION_DRAFT_KEY = "schema-studio:migration-draft";

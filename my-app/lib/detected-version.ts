@@ -6,11 +6,11 @@
 // page's weight. toDetectedVersion trims a full detection result down to what
 // is drawn.
 //
-// It lives apart from compare-run.ts, which opens database connections, so a
+// It lives apart from lib/compare/run.ts, which opens database connections, so a
 // client component can import the type and a test can check the trimming
 // without a database. Every import here is type-only.
-import type { ChangeLevel } from "./change-level";
-import type { VersionDetectionResult, VersionTimelineEntry } from "./version-detection";
+import type { ChangeLevel } from "@/lib/change-level";
+import type { VersionDetectionResult, VersionTimelineEntry } from "@/lib/version-detection";
 
 /** How many of the newest entries travel to the browser with each schema. */
 export const VERSION_TIMELINE_SHOWN = 5;
@@ -114,7 +114,7 @@ export function toFullDetectedVersion(
  *
  * `current` is the entry the detector read the schema's version from
  * (pickCurrentVersion over info.timeline). It is passed in rather than worked
- * out here because that rule lives in version-detection.ts, which this
+ * out here because that rule lives in lib/versions/detection.ts, which this
  * module must not import at runtime.
  */
 export function toDetectedVersion(

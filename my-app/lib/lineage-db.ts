@@ -4,18 +4,18 @@ import {
   withCurrentNormalization,
   withoutToolTables,
   type SchemaSnapshot,
-} from "./postgres";
-import { buildPgConfig } from "./connection-config";
-import { credentialsMessage } from "./secret-store";
-import { comesWithNewObject, compareSchemas } from "./compare";
-import type { CompareReport } from "./compare-types";
-import { summarizeStructuralSeverity, type ChangeLevel } from "./version-detection";
-import { listSetNamesUsingConnection } from "./comparison-sets";
-import pool, { syncMetadataTables } from "./version-db";
-import { snapshotFormatGap, type SnapshotFormatGap } from "./snapshot-format";
-import { normalizeDriftInterval } from "./drift-schedule";
-import { toDriftSource, type DriftSource } from "./drift-source";
-import { countOf } from "./plural";
+} from "@/lib/postgres";
+import { buildPgConfig } from "@/lib/connection-config";
+import { credentialsMessage } from "@/lib/secret-store";
+import { comesWithNewObject, compareSchemas } from "@/lib/compare";
+import type { CompareReport } from "@/lib/compare-types";
+import { summarizeStructuralSeverity, type ChangeLevel } from "@/lib/version-detection";
+import { listSetNamesUsingConnection } from "@/lib/comparison-sets";
+import pool, { syncMetadataTables } from "@/lib/version-db";
+import { snapshotFormatGap, type SnapshotFormatGap } from "@/lib/snapshot-format";
+import { normalizeDriftInterval } from "@/lib/drift-schedule";
+import { toDriftSource, type DriftSource } from "@/lib/drift-source";
+import { countOf } from "@/lib/plural";
 
 /**
  * Phase 6 metadata store — "schema lineage".
@@ -69,7 +69,7 @@ export const BASELINE_VERSION = "1.0.0";
  *
  * Who calls it: the apply route (app/api/scripts/apply/route.ts) through
  * recordAppliedMigrationToLineage below, and the re-baseline route
- * (app/api/lineage/rebaseline/route.ts). Compare (lib/compare-run.ts) calls it
+ * (app/api/lineage/rebaseline/route.ts). Compare (lib/compare/run.ts) calls it
  * only to preview the next number. This is Schema Studio's own counter for a
  * tracked schema; script versions in GitHub and in a target's script_patch
  * are numbered separately and never pass through here.
@@ -688,9 +688,9 @@ export type ExpectedRef = {
    * A stored snapshot is never rewritten, so a schema tracked a year ago is
    * still being compared against JSON produced by whatever build was running
    * that day. The comparator already refuses to report a category the baseline
-   * never recorded (lib/compare.ts), which is the correct behaviour — but it
+   * never recorded (lib/compare/diff.ts), which is the correct behaviour — but it
    * is silent about it, and silence reads as "checked, and clean". This says
-   * so out loud instead. See lib/snapshot-format.ts.
+   * so out loud instead. See lib/postgres/snapshot-format.ts.
    */
   format: SnapshotFormatGap;
 };

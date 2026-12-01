@@ -4,7 +4,7 @@
 // Which repository and token a request uses for the script registry.
 //
 //   - An organization with its own settings (the Admin screen's GitHub tab,
-//     lib/org-github-store.ts) uses those.
+//     lib/github/org-store.ts) uses those.
 //   - The default organization without any falls back to the server's own
 //     GITHUB_REPO_OWNER, GITHUB_REPO_NAME and GITHUB_PAT, the way every
 //     install worked before organizations had settings of their own.
@@ -14,15 +14,15 @@
 //   - The desktop app keeps a single organization, and its settings window
 //     already passes the three keys to its server, so it reads those alone.
 //
-// Kept apart from lib/github-registry.ts on purpose: that module has no
+// Kept apart from lib/github/registry.ts on purpose: that module has no
 // database in it, and the tests and tools that load it have none either.
 import {
   GITHUB_UNCONFIGURED_CODE,
   githubConfig,
   githubNotConfiguredMessage,
   type GitHubConfig,
-} from "./github-registry";
-import { readOrgGitHub } from "./org-github-store";
+} from "@/lib/github-registry";
+import { readOrgGitHub } from "@/lib/org-github-store";
 import type { RegistryOwner } from "./registry-paths";
 
 /** The code a screen gets when the settings could not be looked up at all. */

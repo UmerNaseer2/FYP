@@ -1,6 +1,6 @@
 import type { ClientConfig } from "pg";
-import { getPoolForConfig } from "./postgres";
-import type { CompareReport } from "./compare-types";
+import { getPoolForConfig } from "@/lib/postgres";
+import type { CompareReport } from "@/lib/compare-types";
 // Both live in change-level.ts, which imports nothing. This module opens
 // database connections, so anything that reaches for the grading vocabulary
 // through here drags `pg` along with it — which is exactly how the deploy
@@ -21,7 +21,7 @@ import {
   familyHeadsOf,
   hasFamilyHeads,
   listNames,
-} from "./version-timeline";
+} from "@/lib/version-timeline";
 
 /** How a schema numbers itself: dotted semver, or a plain running number. */
 export type VersionScheme = "semver" | "numeric";
@@ -790,7 +790,7 @@ export function summarizeStructuralSeverity(report: CompareReport): {
   // it was graded "additive" because it only showed up as a changed table.
   const dropsColumns = report.matchedTables.some((table) => table.columnsOnlyInB.length > 0);
 
-  // Severity now travels with the change itself (lib/compare.ts decides it, and
+  // Severity now travels with the change itself (lib/compare/diff.ts decides it, and
   // the migration generator grades its statements with the same rule). This used
   // to match on the prose instead, and matched the wrong half of it: the
   // substring "nullable to not null" only appears in the DROP NOT NULL case,

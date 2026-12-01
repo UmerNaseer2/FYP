@@ -13,7 +13,7 @@
 // of them. This file is the catalogue: the one list of every feature and every
 // action the app knows how to check. The database stores which role holds
 // which (the `role_permissions` table, seeded in lib/db/bootstrap.ts), the
-// routes ask for them by name (requirePermission in lib/auth-guard.ts), and the
+// routes ask for them by name (requirePermission in lib/auth/guard.ts), and the
 // screens hide what the person cannot use (`can()` from hooks/useUser.ts).
 //
 // Adding a feature means adding it to FEATURES below. The built-in roles pick
@@ -22,7 +22,7 @@
 //
 // Pure: no database, no React, no next-auth. The routes, the session, the
 // Roles & permissions tab and the tests all import it, and the route tests
-// replace lib/auth-guard with a stand-in, so anything they need has to live
+// replace lib/auth/guard with a stand-in, so anything they need has to live
 // somewhere that is not replaced.
 // ---------------------------------------------------------------------------
 
@@ -175,6 +175,11 @@ export const FEATURES = [
     actions: {
       create: { does: "save scripts to the registry", from: "editor" },
       read: { does: "open the script registry", from: "viewer" },
+      delete: {
+        does: "retire a saved version so Deploy stops offering it",
+        from: "admin",
+        note: "Its SQL stays in GitHub, and databases that already ran it keep it.",
+      },
     },
   },
   {

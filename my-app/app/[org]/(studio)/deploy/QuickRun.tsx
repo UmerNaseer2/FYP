@@ -11,7 +11,7 @@
 //   - the apply route saves that version, and its rollback, to GitHub right
 //     after the commit, the same step every Deploy run takes;
 //   - the version is picked from the change level, the way every screen that
-//     saves a script picks it (lib/quick-run.ts);
+//     saves a script picks it (lib/deploy/quick-run.ts);
 //   - roles and approvals decide who may run it, as on the rest of Deploy.
 // Two presses: Dry run, then Deploy. Deploy opens only for the exact text the
 // dry run passed; any edit locks it again.
@@ -34,11 +34,20 @@ import { useAiAccess } from "@/components/studio/AiPanel";
 import { apiFetch } from "@/lib/api-fetch";
 import { newRunId } from "@/lib/run-id";
 import { readApplyFailure } from "@/lib/apply-failure";
+import { readRunWarnings } from "@/lib/deploy/run-warnings";
+import { countOf } from "@/lib/plural";
 import { describeRegistry, readArchivedVersions, type RegistryNote } from "@/lib/registry-report";
 import { describeChangeType } from "@/lib/change-type";
+import {
+  readRollbackCheck,
+  rollbackFailedText,
+  rollbackUncheckedText,
+  rollbackWarnedText,
+  summarizeRollbackChecks,
+} from "./helpers";
+import type { RollbackCheck } from "./types";
 import { canExecute, toExecuteRole } from "@/lib/connection-access";
 import { readAppliedVersion, readFamilyVersions } from "@/lib/family-reads";
-import { compareVersions } from "@/lib/script-status";
 import {
   isRollbackWriteAnswer,
   isRollbackWriteChecks,
@@ -61,6 +70,7 @@ import {
   quickLevelLabel,
   quickRunSql,
   quickSqlProblem,
+  quickVersionsAhead,
 } from "@/lib/quick-run";
 
 export type QuickRunConnection = {
@@ -99,10 +109,23 @@ type Props = {
 
 type VersionRead =
   | { status: "loading" }
-  | { status: "ok"; applied: string | null; github: string[] }
+  | { status: "ok"; applied: string | null; github: string[]; retired: string[] }
   | { status: "error"; message: string };
 
-type RunResult = { name: string; statements: number | null };
+// `warnings` are what PostgreSQL warned about while the version ran, and
+// `moreWarnings` counts any past those (lib/deploy/run-warnings.ts).
+// `rollbackCheck` is how the dry run's try of the rollback went, with
+// `rollbackError` holding what PostgreSQL said when it failed.
+type RunResult = {
+  name: string;
+  statements: number | null;
+  warnings: string[];
+  moreWarnings: number;
+  rollbackCheck?: RollbackCheck;
+  rollbackError?: string;
+  rollbackNote?: string;
+  rollbackWarnings?: string[];
+};
 
 type Phase =
   | { kind: "idle" }
@@ -121,6 +144,8 @@ type Phase =
       connectionName: string;
       withRollback: boolean;
       registry: RegistryNote;
+      warnings: string[];
+      moreWarnings: number;
     };
 
 type AiRollback = { summary: string; cannot: string; checks: RollbackWriteChecks | null };
@@ -281,7 +306,7 @@ export function QuickRun(props: Props) {
       const [applied, github] = await Promise.all([
         readAppliedVersion(Number(connectionId), schema, group),
         githubMissing
-          ? Promise.resolve({ ok: true as const, versions: [] as string[] })
+          ? Promise.resolve({ ok: true as const, versions: [] as string[], retired: [] as string[] })
           : readFamilyVersions(connection.database_name, schema, group),
       ]);
       if (!current) return;
@@ -296,7 +321,7 @@ export function QuickRun(props: Props) {
         setVersions({ status: "error", message: github.error });
         return;
       }
-      setVersions({ status: "ok", applied: applied.version, github: github.versions });
+      setVersions({ status: "ok", applied: applied.version, github: github.versions, retired: github.retired });
     })();
     return () => {
       current = false;
@@ -319,10 +344,11 @@ export function QuickRun(props: Props) {
     versions.status === "ok" && sql.trim() !== ""
       ? nextQuickVersion(sql, [versions.applied, ...versions.github])
       : null;
+  // GitHub's versions this schema has not run, leaving out the retired ones:
+  // Deploy does not offer those, so they hold nothing up. They still count
+  // for the next number above (pickedVersion), since their numbers stay taken.
   const githubAhead =
-    versions.status === "ok"
-      ? versions.github.filter((v) => !versions.applied || compareVersions(v, versions.applied) > 0)
-      : [];
+    versions.status === "ok" ? quickVersionsAhead(versions.applied, versions.github, versions.retired) : [];
 
   const ready =
     !!connection &&
@@ -404,6 +430,8 @@ export function QuickRun(props: Props) {
           results: results.map((r) => ({
             name: typeof r.script_name === "string" ? r.script_name : group,
             statements: typeof r.statements === "number" ? r.statements : null,
+            ...readRunWarnings(r),
+            ...readRollbackCheck(r),
           })),
         });
         return;
@@ -418,6 +446,8 @@ export function QuickRun(props: Props) {
 
     const committed = status !== null && status < 300 && data?.success === true;
     if (committed) {
+      const { warnings, moreWarnings } = readRunWarnings(results[0]);
+      const warningTotal = warnings.length + moreWarnings;
       setPhase({
         kind: "done",
         version: version.version,
@@ -428,8 +458,13 @@ export function QuickRun(props: Props) {
         connectionName: connection.name,
         withRollback: rollbackText.trim() !== "",
         registry: describeRegistry(readArchivedVersions(data?.registry)),
+        warnings,
+        moreWarnings,
       });
-      showToast(`Deployed ${group} v${version.version} to ${schema}`);
+      showToast(
+        `Deployed ${group} v${version.version} to ${schema}` +
+          (warningTotal > 0 ? ` · ${countOf(warningTotal, "warning")} from PostgreSQL` : "")
+      );
       onRan({ connectionId, schema, group });
       return;
     }
@@ -1208,6 +1243,14 @@ function DryPassed({
   githubMissing: boolean;
 }) {
   const statements = phase.results.reduce((sum, r) => sum + (r.statements ?? 0), 0);
+  const warnings = phase.results.flatMap((r) => r.warnings);
+  const moreWarnings = phase.results.reduce((sum, r) => sum + r.moreWarnings, 0);
+  // The dry run also tries the rollback, then undoes that too.
+  // "Ran cleanly" is said only when it did: not when the rollback failed,
+  // was not checked, or ran with warnings from PostgreSQL.
+  const rollback = summarizeRollbackChecks(phase.results);
+  const brokenRollback = rollback.broken;
+  const rollbackOk = rollback.clean;
   return (
     <div className={`qr-result qr-result--good${stale ? " qr-result--stale" : ""}`} role="status">
       <span className="qr-result__mark qr-result__mark--good">
@@ -1222,6 +1265,41 @@ function DryPassed({
             {savesAs ?? "this version"}.
           </span>
         )}
+        {(warnings.length > 0 || moreWarnings > 0) && (
+          <div className="qr-note qr-note--warn qr-note--block">
+            <strong>PostgreSQL warned</strong>
+            <WarningLines warnings={warnings} moreWarnings={moreWarnings} />
+            <span>Deploy runs the same SQL, so expect the same warnings then.</span>
+          </div>
+        )}
+        {/* A warning only: the version itself passed, so Deploy stays open.
+            Here the rollback is the box on this form, so that is where the
+            fix goes. */}
+        {brokenRollback && (
+          <div className="qr-note qr-note--warn qr-note--block">
+            <strong>The rollback failed</strong>
+            <span>
+              {rollbackFailedText(
+                savesAs ?? "this version",
+                brokenRollback.error,
+                "Fix the Rollback SQL above before you deploy. Deploy saves the rollback, and it can't be changed afterwards."
+              )}
+            </span>
+          </div>
+        )}
+        {!brokenRollback && rollback.unchecked && (
+          <div className="qr-note qr-note--warn qr-note--block">
+            <strong>The rollback was not checked</strong>
+            <span>{rollbackUncheckedText(savesAs ?? "this version", rollback.unchecked.note)}</span>
+          </div>
+        )}
+        {!brokenRollback && rollback.warned && (
+          <div className="qr-note qr-note--warn qr-note--block">
+            <strong>The rollback ran with warnings</strong>
+            <span>{rollbackWarnedText(savesAs ?? "this version", rollback.warned.warnings)}</span>
+          </div>
+        )}
+        {rollbackOk && <span className="qr-small">The rollback was tried too, and it ran cleanly.</span>}
         {!stale && savesAs && (
           <div className="qr-when">
             <strong>When you press Deploy</strong>
@@ -1233,6 +1311,22 @@ function DryPassed({
         )}
       </div>
     </div>
+  );
+}
+
+// The warnings PostgreSQL sent while a version ran, one line each, then a count
+// of any the server did not list. The run still worked: each line names
+// something it left undone, such as an owner change the login may not make.
+function WarningLines({ warnings, moreWarnings }: { warnings: string[]; moreWarnings: number }) {
+  return (
+    <>
+      {warnings.map((warning, index) => (
+        <span key={index} className="qr-warned">
+          {warning}
+        </span>
+      ))}
+      {moreWarnings > 0 && <span>{countOf(moreWarnings, "more warning")}, not listed here.</span>}
+    </>
   );
 }
 
@@ -1348,6 +1442,15 @@ function DoneView({
                     {phase.withRollback ? ` and v${phase.version}.down.sql` : ""}
                   </span>
                 )}
+              </div>
+            </li>
+          )}
+          {(phase.warnings.length > 0 || phase.moreWarnings > 0) && (
+            <li className="qr-done__warn">
+              <AlertTriangleIcon size={16} />
+              <div>
+                <strong>PostgreSQL warned</strong>
+                <WarningLines warnings={phase.warnings} moreWarnings={phase.moreWarnings} />
               </div>
             </li>
           )}

@@ -2,7 +2,7 @@
  * What generation of this tool captured a snapshot, and what that generation
  * knew how to look at.
  *
- * A snapshot is stored as JSONB and never rewritten (lib/lineage-db.ts), so the
+ * A snapshot is stored as JSONB and never rewritten (lib/versions/lineage-db.ts), so the
  * baseline a tracked schema is compared against was produced by whatever build
  * of this app happened to be running the day it was captured. Every time the
  * capture learned about a new kind of object — views, then grants, then row
@@ -10,7 +10,7 @@
  * stopped covering the new category.
  *
  * The comparator already survives that: a category is compared only when BOTH
- * sides recorded it (see the note on SchemaSnapshot in lib/postgres.ts), so
+ * sides recorded it (see the note on SchemaSnapshot in lib/postgres/), so
  * nothing is ever reported as "added" merely because the baseline predates it.
  * What the comparator could not do is say WHY, because `undefined` has two
  * meanings — "captured by a build that had never heard of this" and "captured
@@ -22,7 +22,7 @@
  * somewhere to be detected. Optionality cannot help with that second case —
  * `undefined` never appears — so a version number is the only thing that can.
  *
- * Deliberately import-free, like lib/change-level.ts: the drift screen, the API
+ * Deliberately import-free, like lib/versions/change-level.ts: the drift screen, the API
  * routes and the tests all read it, and pulling lib/postgres in for a constant
  * would drag the `pg` driver into the browser bundle.
  */
@@ -35,13 +35,13 @@
  * row to SNAPSHOT_FORMAT_HISTORY saying what changed. Do not bump it for a bug
  * fix that leaves the shape alone.
  */
-export const SNAPSHOT_FORMAT_VERSION = 5;
+export const SNAPSHOT_FORMAT_VERSION = 6;
 
 /**
  * What each version of the capture added, newest last.
  *
  * Versions 1 to 3 are reconstructed from the order the categories arrived in
- * lib/postgres.ts, and no stored snapshot carries those numbers — the field did
+ * lib/postgres/, and no stored snapshot carries those numbers — the field did
  * not exist yet. They are here so that the note shown to a user about an
  * unstamped baseline can name the categories it is missing rather than only
  * saying it is old.
@@ -58,7 +58,13 @@ export const SNAPSHOT_FORMAT_HISTORY: ReadonlyArray<{
     version: 5,
     adds:
       "definitions that keep the spaces inside strings, quoted names, comments and function bodies " +
-      "(older baselines are brought up to this rule when read, by withCurrentNormalization in lib/postgres.ts)",
+      "(older baselines are brought up to this rule when read, by withCurrentNormalization in lib/postgres/)",
+  },
+  {
+    version: 6,
+    adds:
+      "the columns each view reads, a domain's default, grants on single columns, and extensions " +
+      "in other schemas that the schema uses (each is compared only when both sides recorded it)",
   },
 ];
 

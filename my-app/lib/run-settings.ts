@@ -19,7 +19,7 @@ export type RunSettings = {
   searchPath: string;
   /** How long a statement waits for a lock before giving up. */
   lockTimeoutMs: number;
-  /** The longest one statement may take: see lib/run-limits.ts. */
+  /** The longest one statement may take: see lib/deploy/run-limits.ts. */
   statementTimeoutMs: number;
 };
 

@@ -14,7 +14,7 @@
 // The two halves of the check:
 //
 //   • the script says who it is for, in its header — the same stamped-comment
-//     convention lib/change-type.ts uses, for the same reasons: it is inert
+//     convention lib/versions/change-type.ts uses, for the same reasons: it is inert
 //     SQL wherever the file ends up, it travels with the file through GitHub,
 //     and reading it never depends on the prose around it. Unlike Change-type
 //     it is written by the author in the SQL and never stamped on push:

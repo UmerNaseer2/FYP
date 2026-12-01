@@ -8,7 +8,7 @@
 // wrong organization's folder fails the test.
 import { archiveAppliedVersions, type AppliedVersion } from "@/lib/registry-archive";
 
-// Each organization's own GitHub settings (lib/org-github-store.ts) are kept
+// Each organization's own GitHub settings (lib/github/org-store.ts) are kept
 // in the metadata database, which these tests do not have. Organization 12 has
 // the server's repository with a token of its own; no other organization has
 // settings, so the default one uses the server's keys.

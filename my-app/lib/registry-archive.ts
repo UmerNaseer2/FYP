@@ -81,7 +81,7 @@ export type AppliedVersion = {
   description: string | null;
 };
 
-// The answer's shape lives in lib/registry-report, with the reader the screens
+// The answer's shape lives in lib/github/registry-report, with the reader the screens
 // use, so a page can read what this writes without importing a module that
 // carries a GitHub token. Re-exported because the apply route wants both
 // halves and should not have to know there are two files.
@@ -213,8 +213,8 @@ function toBase64(text: string): string {
  * Record every version a committed run applied, skipping the ones the registry
  * already has. `owner` is the organization the run belongs to (the one whose
  * connection it ran on): its versions go in that organization's repository
- * (lib/github-config.ts) and its folder there (registryRoot in
- * lib/registry-paths, "" for the default organization).
+ * (lib/github/config.ts) and its folder there (registryRoot in
+ * lib/github/registry-paths, "" for the default organization).
  *
  * Returns null when GitHub is not set up for that organization, or its
  * settings could not be read: there is no registry to fall behind, so nothing
@@ -276,7 +276,7 @@ export async function archiveAppliedVersions(input: {
     const { scriptName, version } = applied;
 
     // The same rules the Script Editor's push route applies before it writes
-    // (lib/registry-push.ts). A deploy can reach here with names that never
+    // (lib/github/registry-push.ts). A deploy can reach here with names that never
     // went through that route, and a database named ".." or a script name
     // with a "/" in it would point the write outside this organization's
     // folder. Checked before anything is asked of GitHub.

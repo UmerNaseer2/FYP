@@ -5,8 +5,8 @@
 // Pure on purpose (no DB, no fetch, no React): the Deploy page and the revert
 // route both import it, so the screen always shows the same SQL, and the same
 // list of versions, that the server will run.
-import { compareVersions } from "./script-status";
-import { containsTransactionControl, hasExecutableSql } from "./sql-guard";
+import { compareVersions } from "@/lib/script-status";
+import { containsTransactionControl, hasExecutableSql } from "@/lib/sql-guard";
 
 /** Which rollback runs, or why none can. */
 export type ResolvedRollback =
@@ -244,6 +244,6 @@ export function planRollback<Registry extends { version: string; down_sql?: stri
 
 // The loudest change level in a list, recorded as one level for a
 // multi-version rollback. It lives with the one ranking of levels in
-// lib/change-type.ts; it is re-exported here because the revert route already
+// lib/versions/change-type.ts; it is re-exported here because the revert route already
 // reads it from this module.
-export { loudestChangeLevel } from "./change-type";
+export { loudestChangeLevel } from "@/lib/change-type";

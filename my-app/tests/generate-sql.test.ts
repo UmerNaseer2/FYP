@@ -723,7 +723,7 @@ describe("generateRollback — restoring a NOT NULL column with no default", () 
     // missing once the first run has put it on.
     expect(sql).toMatch(/attnotnull/);
     expect(sql).toMatch(/ELSIF EXISTS \(SELECT 1 FROM "orders" LIMIT 1\) THEN/);
-    expect(sql).toMatch(/RAISE NOTICE/);
+    expect(sql).toMatch(/RAISE WARNING/);
     expect(sql).toMatch(/ALTER COLUMN "note" SET NOT NULL;/);
   });
 
@@ -731,6 +731,26 @@ describe("generateRollback — restoring a NOT NULL column with no default", () 
     const script = rollback();
     expect(script.nullableOnRestore).toEqual(["orders.note"]);
     expect(renderRollbackScript(script)).toContain("orders.note");
+  });
+
+  it("says the column comes back without NOT NULL, in plain words", () => {
+    const script = rollback();
+    const sql = renderRollbackScript(script);
+    expect(sql).toContain("COLUMN RESTORED WITHOUT ITS NOT NULL.");
+    expect(sql).not.toContain("NOT NULL NOT.");
+    expect(script.warnings.some((w) => w.includes("back without NOT NULL"))).toBe(true);
+  });
+
+  it("says nothing about a lost NOT NULL after a safe mode migration", () => {
+    // Safe mode dropped nothing, so the column never left and still has its
+    // NOT NULL. The header used to say both "dropped none of the following" and
+    // "comes back nullable" about the same column.
+    const script = generateRollback(compareSchemas(after, before), { allowDataLoss: false });
+    const sql = renderRollbackScript(script);
+    expect(sql).toContain("SAFE MODE");
+    expect(sql).not.toContain("COLUMN RESTORED");
+    expect(sql).not.toMatch(/back (nullable|without NOT NULL)/);
+    expect(script.warnings.some((w) => w.includes("NOT NULL and no default"))).toBe(false);
   });
 
   it("leaves a column that has a default alone", () => {
@@ -1666,7 +1686,10 @@ describe("generateMigration — a column that starts generating its own values",
     // From a plain column, and from an identity column, whose sequence goes with DROP IDENTITY.
     for (const target of [orders({ identity: null }), orders({ identity: "BY DEFAULT" })]) {
       const sql = runSql(orders({ identity: null, columnDefault: serialDefault }), target);
-      const owned = sql.indexOf('ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."id";');
+      // The tie is written in a block that turns a refusal into a warning.
+      const owned = sql.findIndex((text) =>
+        text.includes('\n  ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."id";\nEXCEPTION WHEN ')
+      );
       expect(owned).toBeGreaterThanOrEqual(0);
       expect(sql[owned + 1]).toBe(
         `SELECT setval('"orders_id_seq"', GREATEST(nextval('"orders_id_seq"'), ` +
@@ -1867,7 +1890,7 @@ describe("generateMigration — when a column may be written as serial", () => {
     expect(sql.indexOf(created[0])).toBeLessThan(
       sql.findIndex((text) => text.startsWith("CREATE TABLE"))
     );
-    expect(sql).toContain('ALTER SEQUENCE "tickets_id_seq" OWNED BY "tickets"."id";');
+    expect(sql.join("\n")).toContain('\n  ALTER SEQUENCE "tickets_id_seq" OWNED BY "tickets"."id";\n');
   });
 
   it("leaves a standalone sequence to the object phase instead of writing serial", () => {
@@ -1918,7 +1941,7 @@ describe("generateMigration — when a column may be written as serial", () => {
     expect(columnLine(sql, "order_id")).toBe(
       `"order_id" integer NOT NULL DEFAULT nextval('orders_id_seq'::regclass)`
     );
-    expect(sql).toContain('ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."order_id";');
+    expect(sql.join("\n")).toContain('\n  ALTER SEQUENCE "orders_id_seq" OWNED BY "orders"."order_id";\n');
     expect(sql.some((text) => text.includes("orders_order_id_seq"))).toBe(false);
   });
 
@@ -1970,6 +1993,6 @@ describe("generateMigration — when a column may be written as serial", () => {
     expect(shared).toContain(
       `ALTER TABLE "orders" ADD COLUMN IF NOT EXISTS "ref" integer DEFAULT nextval('orders_ref_seq'::regclass);`
     );
-    expect(shared).toContain('ALTER SEQUENCE "orders_ref_seq" OWNED BY "orders"."ref";');
+    expect(shared.join("\n")).toContain('\n  ALTER SEQUENCE "orders_ref_seq" OWNED BY "orders"."ref";\n');
   });
 });

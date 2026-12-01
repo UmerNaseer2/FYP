@@ -1,6 +1,6 @@
 // How a change is graded — breaking, additive or patch — and nothing else.
 //
-// This lived in version-detection.ts, which opens a database connection to read
+// This lived in lib/versions/detection.ts, which opens a database connection to read
 // somebody else's version table and so imports `pg`. change-type.ts needs only
 // the grading, but a value import is a value import: the deploy screen is a
 // client component, it calls changeTypeOf, and that dragged

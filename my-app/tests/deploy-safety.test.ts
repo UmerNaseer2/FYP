@@ -6,7 +6,7 @@ import { runFingerprint } from "@/lib/approvals-db";
 import { BUILT_IN_ROLES, presetFor } from "@/lib/permissions";
 import { pendingPrefixThrough } from "@/lib/script-status";
 
-// approvals-db reads the metadata database through lib/version-db, which
+// approvals-db reads the metadata database through lib/db/version-db, which
 // pulls in Sequelize and the models. The parity cases below only hash, so a
 // stand-in pool is enough. The path is relative on purpose: next/jest
 // rewrites the @/ alias inside import statements only.

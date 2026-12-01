@@ -1,6 +1,6 @@
 // Reading a target database's application names.
 //
-// Split out from lib/application-targeting.ts so that module stays what its
+// Split out from lib/deploy/application-targeting.ts so that module stays what its
 // header says it is: pure, and safe for the deploy screen to import into the
 // browser. This half touches a database, so it is server-only — and it is one
 // file rather than a copy in each route, because pre-flight showing a script

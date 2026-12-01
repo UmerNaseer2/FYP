@@ -7,12 +7,12 @@
 // Before this module each of them read the SQL its own way, and the server
 // trusted whatever the page said.
 //
-// The ranking of change levels is not here: it lives in lib/change-type.ts,
+// The ranking of change levels is not here: it lives in lib/versions/change-type.ts,
 // and this module only asks it which of two levels is louder.
-import { describeChangeType, isScriptChangeType, louderChangeType, type ScriptChangeType } from "./change-type";
+import { describeChangeType, isScriptChangeType, louderChangeType, type ScriptChangeType } from "@/lib/change-type";
 import { vLabel } from "./rollback-plan";
-import { compareVersions, highestVersion, looksLikeVersion, versionKey } from "./script-status";
-import { extractEnumAddValues, findMightFailStatements, findRowDestroyingStatements } from "./sql-guard";
+import { compareVersions, highestVersion, looksLikeVersion, versionKey } from "@/lib/script-status";
+import { extractEnumAddValues, findMightFailStatements, findRowDestroyingStatements } from "@/lib/sql-guard";
 
 /** One migration in a run, as the risk checks read it. */
 export type RiskScript = {

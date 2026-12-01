@@ -26,7 +26,7 @@
 // leaves a row.
 //
 // The classification below is pure so it can be tested without either
-// database. The writer that uses it lives in lib/deploy-attempts-db.ts, which
+// database. The writer that uses it lives in lib/deploy/attempts-db.ts, which
 // pulls in Sequelize and must not be imported from a client component.
 
 /**

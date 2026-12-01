@@ -1,4 +1,4 @@
-import { metadataPool } from "./db/sequelize";
+import { metadataPool } from "@/lib/db/sequelize";
 
 /**
  * The app's own database — the one place that hands out a connection to it.
@@ -15,6 +15,6 @@ import { metadataPool } from "./db/sequelize";
  */
 const pool = metadataPool;
 
-export { syncMetadataTables } from "./db/bootstrap";
+export { syncMetadataTables } from "@/lib/db/bootstrap";
 
 export default pool;

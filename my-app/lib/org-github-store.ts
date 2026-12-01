@@ -12,7 +12,7 @@
 // and then a new pair added. So a saved token is only ever used with the
 // repository it was saved for.
 //
-// The token is stored encrypted with the server's key (lib/secret-store.ts)
+// The token is stored encrypted with the server's key (lib/connections/secret-store.ts)
 // and never leaves the server. Nothing here returns it to a screen or writes
 // it to a log: the screens only learn whether one is saved. A server with no
 // key at all refuses to save one, because the alternative is a token sitting
@@ -20,11 +20,11 @@
 //
 // Every change is written to the change log the Admin screen shows, in the
 // same transaction as the change, as kind "github-settings".
-import pool, { syncMetadataTables } from "./version-db";
-import type { MetadataClient } from "./db/sequelize";
-import { logRoleChanges } from "./roles-db";
-import { decryptSecret, encryptSecret, isEncrypted } from "./secret-store";
-import { repositoryLabel, type RepositoryName } from "./github-settings";
+import pool, { syncMetadataTables } from "@/lib/version-db";
+import type { MetadataClient } from "@/lib/db/sequelize";
+import { logRoleChanges } from "@/lib/roles-db";
+import { decryptSecret, encryptSecret, isEncrypted } from "@/lib/secret-store";
+import { repositoryLabel, type RepositoryName } from "@/lib/github-settings";
 
 type Queryable = Pick<MetadataClient, "query">;
 
@@ -104,7 +104,7 @@ export type Saved =
  * own token.
  *
  * The caller has already checked with GitHub that the token opens the
- * repository (lib/github-check.ts). Nothing here talks to GitHub.
+ * repository (lib/github/check.ts). Nothing here talks to GitHub.
  */
 export async function saveOrgGitHubIn(
   client: Queryable,

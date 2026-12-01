@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------------------
-// github-settings.ts
+// lib/github/settings.ts
 // The rules for an organization's GitHub settings: the repository its scripts
 // are kept in, and the access token the app uses for that repository.
 //
 // Pure, so the Admin screen, the new-organization form and the routes check a
 // value the same way. The token is only checked for its shape here. Whether
 // it works is asked of GitHub itself, by the routes that save it
-// (lib/github-check.ts).
+// (lib/github/check.ts).
 // ---------------------------------------------------------------------------
 
 /** A repository on GitHub, as owner and name: "acme" and "schema-scripts". */

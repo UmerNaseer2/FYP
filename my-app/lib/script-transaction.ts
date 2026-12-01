@@ -6,7 +6,7 @@
 // (COMMIT, END, ROLLBACK) breaks that promise. Whatever ran before its COMMIT
 // is committed on the spot, and the rest runs outside any transaction at all.
 //
-// lib/sql-guard refuses those words before a script is run. This file is the
+// lib/sql/guard refuses those words before a script is run. This file is the
 // second line, for whatever that reading misses: it asks PostgreSQL which
 // transaction the connection is in before and after the script, and a
 // different answer means the script ended the route's transaction.
@@ -41,7 +41,7 @@ export async function currentTransactionId(client: PoolClient): Promise<string |
 /**
  * Fix how the server reads strings for the rest of this transaction.
  *
- * lib/sql-guard reads '' strings the standard way, where a backslash is an
+ * lib/sql/guard reads '' strings the standard way, where a backslash is an
  * ordinary character. A server, role or database whose default is
  * standard_conforming_strings = off reads them the old way, and then a script
  * can hide a COMMIT inside what the guard takes for a string. SET LOCAL, so it

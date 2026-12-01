@@ -32,7 +32,7 @@ import { analyseRunRisk, type RiskScript } from "@/lib/deploy-risk";
  * first, exactly as the revert route will claim it.
  *
  * The breaking count the approver is shown is worked out here, from the SQL
- * (lib/deploy-risk), and never taken from the caller: for a deploy it is the
+ * (lib/deploy/risk), and never taken from the caller: for a deploy it is the
  * migrations that count as breaking, for a rollback the rollbacks that delete
  * rows. Each script may carry an optional `change_type`, which can raise its
  * grade but never lower it, so a screen can make a run look riskier to the

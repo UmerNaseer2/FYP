@@ -27,7 +27,7 @@
  * them, so a keyword hidden in a quoted name never counts as code.
  *
  * keepComments and readDollarBodies are for stripSchemaFromExpr in
- * lib/postgres.ts, which only needs to know where the string literals are.
+ * lib/postgres/, which only needs to know where the string literals are.
  * keepComments still reads a comment as a comment, so a quote inside one opens
  * nothing, but leaves its text in place. readDollarBodies reads a dollar-quoted
  * body the way a function body is read: the tags on both ends are stepped over
@@ -304,7 +304,7 @@ const NOT_A_COLUMN_AFTER_DROP = new Set([
  * identifier, which the mask blanked; that is a column too.
  *
  * Takes one statement already masked, lower-cased and single-spaced. It lives
- * here rather than in lib/change-type because both readers need it: the version
+ * here rather than in lib/versions/change-type because both readers need it: the version
  * grade asks whether a column goes away, and so does the deletes-rows check
  * below. It was written once, in change-type, and the other question was left
  * with a plain /DROP COLUMN/ search that this spelling walks straight past —
@@ -325,7 +325,7 @@ export function dropsColumnWithoutKeyword(statement: string): boolean {
  * lower-cased, single-spaced. The inside of a DO block is read as well, because
  * maskNonCode blanks it whole and a generated script puts real statements
  * there. BEGIN / THEN / ELSE / LOOP end a piece, so "IF … THEN ALTER TABLE …"
- * is read as a statement starting with ALTER TABLE. (lib/change-type does the
+ * is read as a statement starting with ALTER TABLE. (lib/versions/change-type does the
  * same thing for its own rules, and keeps the quoted names alongside.)
  */
 function tidyStatements(code: string, doBodies: string): string[] {
@@ -348,7 +348,7 @@ function tidyPieces(pieces: string[]): string[] {
  *
  * Takes one piece already masked, lower-cased and single-spaced. The EXECUTE
  * in CREATE TRIGGER ... EXECUTE FUNCTION f() names a function, not a string,
- * and does not count. lib/change-type asks the same question for its grade.
+ * and does not count. lib/versions/change-type asks the same question for its grade.
  */
 export function runsSqlFromString(piece: string): boolean {
   if (/\bexecute (function|procedure)\b/.test(piece)) return false;
@@ -421,7 +421,14 @@ export function findRowDestroyingStatements(sql: string): string[] {
   const dropsColumn = found(/\bDROP\s+COLUMN\b/i) || statements.some(dropsColumnWithoutKeyword);
 
   const checks: [boolean, string][] = [
-    [found(/\bTRUNCATE\b/i), "TRUNCATE"],
+    // Only a statement that STARTS with TRUNCATE empties a table. The word
+    // also turns up in statements that delete nothing: a privilege list
+    // (GRANT SELECT, TRUNCATE ON t TO r, REVOKE TRUNCATE, ALTER DEFAULT
+    // PRIVILEGES ... GRANT TRUNCATE) and a trigger (BEFORE TRUNCATE ON t).
+    // Searching the whole script for the word flagged every generated GRANT
+    // of a table's full privileges as "deletes rows", a false alarm a client
+    // tester hit on his first deploy.
+    [statements.some((statement) => /^truncate\b/.test(statement)), "TRUNCATE"],
     // MERGE ... WHEN MATCHED THEN DELETE deletes rows without the word FROM.
     [found(/\bDELETE\s+FROM\b/i) || found(/\bTHEN\s+DELETE\b/i), "DELETE"],
     [found(/\bDROP\s+TABLE\b/i), "DROP TABLE"],
@@ -475,7 +482,7 @@ export const ROW_DESTROYING_NOT_BREAKING: readonly string[] = ["TRUNCATE", "DELE
  * The inside of a DO block is read too. maskNonCode blanks a dollar-quoted body
  * whole, and the constraints a generated script adds now live in exactly such
  * blocks, each behind a lookup that skips it when it is already there (see
- * onlyIfMissing in lib/generate-sql.ts). Only the constraint and unique-index
+ * onlyIfMissing in lib/sql/generate/statement-helpers.ts). Only the constraint and unique-index
  * checks look inside. The one SET NOT NULL a generated script puts in a DO
  * block already skips a table that holds rows, so it cannot fail this way and
  * is deliberately not counted.
@@ -519,7 +526,7 @@ export function findMightFailStatements(sql: string): string[] {
  * maskNonCode blanks a dollar-quoted body whole. That is right for most scans,
  * but a generated script runs some of its statements from exactly such a body,
  * behind a lookup that skips them on a second run (see onlyIfMissing in
- * lib/generate-sql.ts). A scan that has to see those statements reads this as
+ * lib/sql/generate/statement-helpers.ts). A scan that has to see those statements reads this as
  * well as the masked script.
  */
 export function doBlockBodies(sql: string): string {

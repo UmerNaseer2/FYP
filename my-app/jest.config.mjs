@@ -62,7 +62,7 @@ const config = {
     // tests/invites-db.test.ts holds the invitation code (lib/invites-db.ts)
     // to its locks and checks, races included. Every other suite runs with no
     // server.
-    "!lib/postgres.ts",
+    "!lib/postgres/",
     "!lib/version-db.ts",
     "!lib/**/*-db.ts",
   ],

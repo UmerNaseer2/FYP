@@ -44,6 +44,11 @@ export const deployHelp: HelpTopic = {
         "A rehearsal. The SQL really runs on the target inside one transaction that always ends in a rollback. It stops any statement that takes longer than five minutes.",
     },
     {
+      term: "Rollback rehearsal",
+      meaning:
+        "Part of every dry run. Once the migrations have run, each version's rollback is tried too, newest first, and then everything is undone. It warns you and never stops a run.",
+    },
+    {
       term: "One transaction",
       meaning:
         "Every migration in a run is applied together. If one fails, the whole run is rolled back and the target is left as it was. The one exception is a new enum value, which is added first and stays.",
@@ -52,6 +57,11 @@ export const deployHelp: HelpTopic = {
       term: "Skipped",
       meaning:
         "An older version that was never applied and sits below the version the target is on now. It will not run.",
+    },
+    {
+      term: "Retired",
+      meaning:
+        "A version set aside in GitHub because it should never run. Deploy stops offering it to every database, so the versions after it can run. Its SQL stays and its number stays taken.",
     },
     {
       term: "Breaking",
@@ -83,12 +93,16 @@ export const deployHelp: HelpTopic = {
       fix: "Read the line under the two buttons. It names the first thing in the way: a missing approval, a read-only connection, your role, or a drift check that is still running.",
     },
     {
+      problem: "The run says a sequence was not tied to a column.",
+      fix: "Only the owner of a sequence may tie it to a column, so the script skipped that one step and ran the rest. The column still reads the sequence. Run the version as the sequence's owner or a superuser to tie it.",
+    },
+    {
       problem: "I cannot untick a version in the middle of the list.",
       fix: "A run is always an unbroken sequence from the first pending version, because a later migration changes what an earlier one creates. Untick a version to stop before it. Every version after it comes out too.",
     },
     {
       problem: "A version I saved is missing from the pending list.",
-      fix: "Look for a line that starts with Not in this run. The version was skipped, or its Applies-to header names an application this database does not host. If a note at the top says some of the registry could not be read, reload the page.",
+      fix: "Look for a line that starts with Not in this run, or one that starts with Retired. The version was skipped, was retired in GitHub, or its Applies-to header names an application this database does not host. If a note at the top says some of the registry could not be read, reload the page.",
     },
     {
       problem: "A dry run fails on a new enum value but the real run works.",
@@ -96,7 +110,15 @@ export const deployHelp: HelpTopic = {
     },
     {
       problem: "The run stopped part way.",
-      fix: "Nothing was applied. Read the error on the Run step, fix the script or the data it tripped on, then go Back to Pre-flight or press Run again. If the page says the outcome is not known, press Check database first.",
+      fix: "Nothing was applied. Read the error on the Run step. If data was in the way, fix it, then go Back to Pre-flight or press Run again. If the version itself is wrong, retire it and save a fixed copy as a new version. If the page says the outcome is not known, press Check database first.",
+    },
+    {
+      problem: "A version fails every time, and the versions after it wait behind it.",
+      fix: "Retire it. Press Retire on the Run step after it fails, or Retire beside it in the pending list. Deploy then stops offering it on every database, and the next version can run. See Retiring a version below.",
+    },
+    {
+      problem: "A version shows a line that starts with PostgreSQL warned.",
+      fix: "The SQL ran, but PostgreSQL sent a warning about it. It shows under the version on the Run step after a dry run, under What was applied on Verify after a deploy, and in Quick run. The usual one is an owner change the login on the connection may not make. That one change is skipped, the object keeps its owner, the rest runs, and the next comparison shows the owner again. To move it, run the version as a superuser or as a login that may act as the new owner.",
     },
   ],
   sections: [
@@ -105,8 +127,19 @@ export const deployHelp: HelpTopic = {
       body: [
         "Quick run is for a change you want on one schema now, without saving a script first. Pick the connection and schema, then type the SQL on Write SQL, or say what should change on Describe it and the AI writes the SQL, tried on the schema and rolled back.",
         "A rollback is optional. Type it, or press Write the rollback with AI and the AI writes it from your SQL. Without one, the run can't be undone from Schema Studio. With one, Undo this run appears once it commits: dry run the rollback, then roll back.",
+        "The dry run tries the rollback too. The Dry run passed card says whether it ran cleanly, failed, ran with warnings or was not checked. Fix a failed rollback before you deploy, because it can't be changed afterwards.",
         "The version is picked from the change level, above the highest version the group has in the ledger and in GitHub. When the run commits it lands in the schema's script_patch table and is saved to GitHub, with its rollback beside it. Without GitHub set up, it is kept in the scripts table only.",
         "Roles and approvals work as everywhere else on Deploy. A role that has to ask saves the version to GitHub and an Admin gets a request for that exact SQL.",
+      ],
+    },
+    {
+      title: "The rollback rehearsal",
+      body: [
+        "A rollback is saved with its version and can't be changed after the real run. So a dry run tries it too: once every migration has run, each version's rollback runs, newest first, and then everything is undone. A real run does not try the rollbacks.",
+        "The Run step says how it went under each version. Ran cleanly means the rollback ran with no error and no warning, and nothing was left unchecked. Failed shows the error: fix the rollback in the Script Editor before the real run.",
+        "Not checked means the rehearsal could not try the rollback, and the reason is given. A rollback that calls setval, an advisory lock, dblink or a function that ends another session is not run at all, because a dry run can't undo those.",
+        "The rehearsal stops at the first rollback that fails, can't be checked or is missing. The versions before it read not tried.",
+        "None of this stops a run. Deploy still works after a dry run whose rollback failed. Quick run and a Version Sync dry run check the rollback the same way.",
       ],
     },
     {
@@ -115,6 +148,17 @@ export const deployHelp: HelpTopic = {
         "On Pre-flight, press Plan a rollback and pick the version to go back to. Every applied version above it is undone, newest first, in one transaction.",
         "A rollback restores structure, not rows. Deleted rows do not come back, so keep a backup. One rollback undoes at most 50 versions. To go further back, run it and then roll back again.",
         "Dry run the rollback rehearses it without changing anything. A rollback runs as soon as you press its button, unless your role needs an Admin's approval for it.",
+      ],
+    },
+    {
+      title: "Retiring a version",
+      body: [
+        "Deploy runs a group's versions in order, so a version that fails holds back every version after it. If it should never run, retire it: press Retire on the Run step after the failed run, or Retire beside it in the pending list. A reason is optional, up to 500 characters.",
+        "Retiring adds one small note beside the version in GitHub, named like v1.2.0.retired.md. The SQL and its rollback stay, and the number stays taken, so the next version saved still goes above it.",
+        "Deploy stops offering a retired version to every database, and Quick run no longer waits on it. A database that already ran it keeps it and can still roll it back. The timeline marks it Retired.",
+        "The page marks the version retired at once, then reads the list from GitHub again. If that read fails, the version is still retired, and the message offers Try again.",
+        "The server also refuses to run a retired version, in a dry run and in a real run, and Version Sync marks it Retired with no Run button. The server can only check this when the GitHub registry is set up and can be read.",
+        "Out of the box only an Admin may retire a version. To bring one back, delete its .retired.md note from the version's folder in GitHub.",
       ],
     },
     {

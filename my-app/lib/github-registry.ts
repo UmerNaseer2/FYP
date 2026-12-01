@@ -2,7 +2,7 @@
 // It reads GITHUB_PAT, and a token in a browser bundle is a leaked token. (The
 // project has no `server-only` package, so this comment is the guard: nothing
 // under app/[org]/(studio) or components/ may import it. The pure rules the
-// screens need are in lib/registry-push.ts.)
+// screens need are in lib/github/registry-push.ts.)
 //
 // The GitHub reads the registry rules need: which files one script family
 // already has in the registry repository.
@@ -77,7 +77,7 @@ export function githubNotConfiguredMessage(missing: ReadonlyArray<string>): stri
   }
 
   // Only the default organization ever reads the server's keys (see
-  // lib/github-config.ts), and an admin of it can also save settings of its
+  // lib/github/config.ts), and an admin of it can also save settings of its
   // own on the Admin screen, which take the keys' place.
   const which = missing.length > 0 ? ` Missing now: ${missing.join(", ")}.` : "";
   return (
@@ -186,7 +186,7 @@ export async function logGitHubAnswer(step: string, res: Response): Promise<void
 
 /**
  * The Contents API address of a family folder, [root/]<database>/<schema>/<script>.
- * `root` is the organization's folder from registryRoot in lib/registry-paths
+ * `root` is the organization's folder from registryRoot in lib/github/registry-paths
  * ("" for the default organization). Every segment is encoded on its own (as
  * the push route always did), so a space becomes %20 and can't change which
  * folder is meant.

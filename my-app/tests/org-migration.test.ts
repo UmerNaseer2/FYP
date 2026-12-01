@@ -27,7 +27,7 @@
 //     tables on the bootstrap's list fill in org_id with it by default.
 //
 // It also runs the code that signs people in and looks up their roles
-// (lib/accounts-db.ts, lib/orgs-db.ts, lib/roles-db.ts) on a booted database:
+// (lib/auth/accounts-db.ts, lib/orgs/orgs-db.ts, lib/roles/roles-db.ts) on a booted database:
 //
 //   - Signing in finds a person by the account they signed in with, never by
 //     the address it reports. A person from before accounts were recorded is
@@ -43,7 +43,7 @@
 //     left out of the default one.
 //   - The lookups the gates make on every request, and the changes the Roles
 //     tab makes, only ever see and touch the organization they are asked about.
-//   - An organization's GitHub settings (lib/org-github-store.ts) are saved
+//   - An organization's GitHub settings (lib/github/org-store.ts) are saved
 //     with it or on their own, with the token locked with the server's key and
 //     every change logged. A server without a key saves no token, and makes no
 //     organization that was given one.
@@ -2169,7 +2169,7 @@ describeWithDatabase("org-migration", () => {
     const actor = "admin@example.invalid";
     // A box editors have that is not a Read. Unticking a Read is undone while
     // the role holds anything else in that feature (see effectivePermissions
-    // in lib/permissions.ts), so a Read would not stay dropped.
+    // in lib/roles/permissions.ts), so a Read would not stay dropped.
     const DROPPED = EDITOR_PRESET.find((key) => !key.endsWith(":read")) ?? "";
     let url = "";
     let app: RequestApp;

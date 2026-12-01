@@ -58,7 +58,7 @@ import {
 // be deployed again. "Roll back to v1.0.0" sends every version above v1.0.0;
 // they all come off, or none do.
 //
-// Which rollback runs (lib/rollback-plan.ts resolveRollback): the copy stored
+// Which rollback runs (lib/deploy/rollback-plan.ts resolveRollback): the copy stored
 // on the ledger row wins, because it was written in the same transaction as
 // the migration it undoes. The registry copy the page sends (v<ver>.down.sql)
 // is used only when the row has none. This route never calls GitHub.
@@ -134,7 +134,7 @@ type RevertBody = {
   registryRollbacks?: unknown;
   /** Run everything, then ROLLBACK: reports what would happen and changes nothing. */
   dryRun?: unknown;
-  /** Names this run for the Stop button: see lib/run-limits.ts. */
+  /** Names this run for the Stop button: see lib/deploy/run-limits.ts. */
   runId?: unknown;
 };
 
@@ -186,7 +186,7 @@ function parseRequest(body: RevertBody): RevertRequest | string {
   if (!Array.isArray(rawVersions) || rawVersions.length === 0) {
     return `Say which versions to roll back: versions must list 1 to ${MAX_ROLLBACK_VERSIONS} versions, like ["2.0.0", "1.1.0"].`;
   }
-  // The cap lives in lib/rollback-plan.ts, shared with the Deploy page and
+  // The cap lives in lib/deploy/rollback-plan.ts, shared with the Deploy page and
   // the approvals route: the page never offers a longer rollback, and no
   // approval is recorded for one this route would refuse. A family further
   // back than the cap is rolled back in several steps.
@@ -435,7 +435,7 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
   const client = connected;
   // Errors the connection reports on its own, such as the database ending the
   // session between two queries. Without a listener one would crash the whole
-  // server. The first is kept, and the run reports it (lib/run-limits.ts).
+  // server. The first is kept, and the run reports it (lib/deploy/run-limits.ts).
   const clientError = keepFirstClientError(client);
 
   // PostgreSQL reports cascaded drops ("drop cascades to view x") and skipped
@@ -467,7 +467,7 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
   let runCommitted = false;
   let commitOutcomeUnknown = false;
   // This run's entry in the list of runs the Stop button and the time limit
-  // can reach (lib/run-limits.ts). Null until registered.
+  // can reach (lib/deploy/run-limits.ts). Null until registered.
   let run: RunEntry | null = null;
 
   // Refuse from inside the transaction: undo it (nothing ran yet), then answer.
@@ -545,7 +545,7 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
     // waits below. 55P03 is turned into a readable message in the catch.
     await client.query(`SET LOCAL lock_timeout = ${LOCK_TIMEOUT_MS}`);
 
-    // The family lock is the same key the apply route takes (lib/family-lock.ts),
+    // The family lock is the same key the apply route takes (lib/versions/family-lock.ts),
     // so a deploy and a rollback of the same script never interleave. The
     // per-version locks match apply's per-version keys too; they are taken only
     // while the family lock is held, in sorted order, so they cannot deadlock.
@@ -564,12 +564,12 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
       searchPath: await runSearchPath(client, schemaName),
       lockTimeoutMs: LOCK_TIMEOUT_MS,
       // Generous, as for a deploy: there only so that a statement that never
-      // ends cannot hold the connection for good. See lib/run-limits.ts.
+      // ends cannot hold the connection for good. See lib/deploy/run-limits.ts.
       statementTimeoutMs: limits.statementMs,
     };
 
     // Put the settings in place (search_path, and reading strings the way
-    // lib/sql-guard did), then note which transaction this is, so a down
+    // lib/sql/guard did), then note which transaction this is, so a down
     // script that ends it is noticed. See lib/script-transaction.
     await applyRunSettings(client, runSettings);
     const runTransactionId = await currentTransactionId(client);
@@ -1008,7 +1008,11 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
         name: `Revert ${name} ${undone.map(vLabel).join(", ")}`,
         sqlRef: null,
       });
-      if (lineage.advanced) lineageNote = ` Lineage advanced to ${lineage.version}.`;
+      // The number counts saved snapshots. It is not a script version, so
+      // the sentence says "snapshot" and never puts it beside a "v".
+      if (lineage.advanced) {
+        lineageNote = ` A new snapshot of the schema (snapshot ${lineage.version}) was saved as its tracked baseline.`;
+      }
     } catch (lineageError) {
       console.error(
         "Revert — lineage advance failed (rollback already committed, response unaffected):",
@@ -1072,7 +1076,7 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
 
     // A run that hit one of its time limits, was stopped with the Stop
     // button, or had its session ended by the database is not a broken
-    // rollback either. See lib/run-limits.ts.
+    // rollback either. See lib/deploy/run-limits.ts.
     const stopped = runStopMessage([error, clientError()], run, {
       kind: "rollback",
       dryRun,
@@ -1109,10 +1113,18 @@ async function runRevert(request: NextRequest, attempt: AttemptContext): Promise
     }
 
     // Before any rollback SQL ran, name the first (newest) version.
+    // Say which run this was, a dry run or the real one, and what to do next.
+    const failedVersion = vLabel(runningVersion ?? versions[0]);
+    const said = message.replace(/[.\s]+$/, "");
     return fail(500, {
       error:
-        `The rollback of ${vLabel(runningVersion ?? versions[0])} failed, so nothing was ` +
-        `changed - every version in this rollback is still applied. PostgreSQL said: ${message}`,
+        (dryRun
+          ? `The dry run of the rollback failed at ${failedVersion}. A dry run writes nothing, so nothing was changed. `
+          : `The real rollback failed at ${failedVersion}, so nothing was changed. `) +
+        `Every version in this rollback is still applied. PostgreSQL said: ${said}. ` +
+        `What to do next: if the database was changed by hand after the deploy, undo that ` +
+        `change and try again. If the rollback SQL itself is wrong, it can't be edited. ` +
+        `Deploy a new version from Script Editor that makes the change instead.`,
     });
   } finally {
     // The run is over whichever way it ended: Stop and its timer let go of it.

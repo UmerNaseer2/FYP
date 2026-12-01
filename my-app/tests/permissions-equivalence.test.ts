@@ -142,6 +142,8 @@ const ADDED: Record<string, Gate> = {
   "POST /api/scripts/cancel": { kind: "permission", keys: ["deploy:read"] },
   // The Trial Admin's "Reset trial" button; the role and the trial are checked inside.
   "POST /api/trial/reset": { kind: "permission", keys: ["organization:read"] },
+  // Retiring a saved version, so Deploy stops offering it to any database.
+  "POST /api/github/retire": { kind: "permission", keys: ["scripts:delete"] },
 };
 
 /** NextAuth's endpoints, ungated then and now (see permissions-coverage). */

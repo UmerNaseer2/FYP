@@ -1,4 +1,4 @@
-import pool, { syncMetadataTables } from "./version-db";
+import pool, { syncMetadataTables } from "@/lib/version-db";
 import {
   attemptDetail,
   attemptOutcome,
@@ -6,7 +6,7 @@ import {
   type AttemptContext,
   type AttemptResponseBody,
   type DeployAttemptRow,
-} from "./deploy-attempts";
+} from "@/lib/deploy-attempts";
 
 // Re-exported so a caller that only reads rows needs one import, not two.
 export type { DeployAttemptRow };
@@ -14,7 +14,7 @@ export type { DeployAttemptRow };
 /**
  * Writing and reading the deploy audit trail.
  *
- * lib/deploy-attempts.ts explains why the trail exists and holds the pure
+ * lib/deploy/attempts.ts explains why the trail exists and holds the pure
  * classification; this file is the half that touches the metadata database and
  * therefore must never be imported from a client component.
  *

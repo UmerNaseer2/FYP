@@ -11,8 +11,8 @@
 // repository that is missing and for one the token may not see, so the create
 // is also how the two are told apart: GitHub refuses to make a repository
 // whose name is already taken.
-import { GITHUB_API, githubFetch, logGitHubAnswer, repoUrl, type GitHubConfig } from "./github-registry";
-import { repositoryLabel } from "./github-settings";
+import { GITHUB_API, githubFetch, logGitHubAnswer, repoUrl, type GitHubConfig } from "@/lib/github-registry";
+import { repositoryLabel } from "@/lib/github-settings";
 
 /**
  * What GitHub said. `field` is the form field the problem belongs to, if any.

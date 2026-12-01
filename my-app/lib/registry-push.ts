@@ -8,10 +8,10 @@
 //
 // Nothing here fetches or reads the environment, and nothing needs Node (no
 // Buffer, no crypto), because the two screens import this file in the browser.
-// The GitHub reads that apply these rules live in lib/github-registry.ts,
+// The GitHub reads that apply these rules live in lib/github/registry.ts,
 // which is server-only.
-import type { ScriptChangeType } from "./change-type";
-import { migrationFileName, parseRegistryFileName, rollbackFileName } from "./registry-paths";
+import type { ScriptChangeType } from "@/lib/change-type";
+import { migrationFileName, parseRegistryFileName, parseRetiredMarkerName, rollbackFileName } from "./registry-paths";
 import {
   bumpVersion,
   checkNewVersion,
@@ -22,8 +22,8 @@ import {
   looksLikeVersion,
   normalizeVersion,
   type BumpLevel,
-} from "./script-status";
-import { containsTransactionControl, hasExecutableSql } from "./sql-guard";
+} from "@/lib/script-status";
+import { containsTransactionControl, hasExecutableSql } from "@/lib/sql-guard";
 
 // ── Names in the registry path ──────────────────────────────────────────────
 
@@ -228,6 +228,12 @@ export type FamilyVersions = {
    * half-way; such a version is NOT published.
    */
   orphanRollbacks: Record<string, string>;
+  /**
+   * The published versions with a retired note beside them, as written,
+   * lowest first. Still published (the number stays taken, the rollback still
+   * works); Deploy just no longer offers them to any database.
+   */
+  retired: string[];
 };
 
 /**
@@ -238,7 +244,13 @@ export type FamilyVersions = {
 export function familyVersions(files: ReadonlyArray<RegistryEntry>): FamilyVersions {
   const published: string[] = [];
   const rollbacks: { version: string; sha: string }[] = [];
+  const notes: string[] = [];
   for (const entry of files) {
+    const note = retiredNoteVersion(entry);
+    if (note !== null) {
+      notes.push(note);
+      continue;
+    }
     const file = readEntry(entry);
     if (!file) continue;
     if (file.isDown) rollbacks.push({ version: file.version, sha: entry.sha });
@@ -252,7 +264,113 @@ export function familyVersions(files: ReadonlyArray<RegistryEntry>): FamilyVersi
     if (hasMigration) continue;
     orphanRollbacks[normalizeVersion(rollback.version) ?? rollback.version] = rollback.sha;
   }
-  return { published, orphanRollbacks };
+  // A note retires the version it names (isRetiredVersion: v1.0 and v1.0.0
+  // are one version). A note with no migration beside it retires nothing.
+  const retired = published.filter((version) => isRetiredVersion(notes, version));
+  return { published, orphanRollbacks, retired };
+}
+
+// The version a listing entry's retired note is for, or null when the entry
+// is not a retired note.
+function retiredNoteVersion(entry: { name: string; type?: string }): string | null {
+  if (entry.type !== undefined && entry.type !== "file") return null;
+  const version = parseRetiredMarkerName(entry.name);
+  return version !== null && looksLikeVersion(version) ? version : null;
+}
+
+/**
+ * The versions the retired notes in a folder listing name, as written. A note
+ * whose version has no migration beside it is listed too, so check a version
+ * with isRetiredVersion rather than reading this as a list of versions.
+ */
+export function retiredNoteVersions(entries: ReadonlyArray<{ name: string; type?: string }>): string[] {
+  return entries.map(retiredNoteVersion).filter((version): version is string => version !== null);
+}
+
+/**
+ * True when `version` is one of the `retired` versions. Matches the way the
+ * retire route writes a note (sameRetireVersion): 1.0 and v1.0.0 are one
+ * version, but 1.0.0-rc1, 1.0.0+build and 1x are not 1.0.0, so a note spelled
+ * loosely by hand never hides a version nobody retired.
+ */
+export function isRetiredVersion(retired: ReadonlyArray<string>, version: string): boolean {
+  const bare = (raw: string) => raw.trim().replace(/^v/i, "");
+  return retired.some((other) => sameRetireVersion(bare(other), bare(version)));
+}
+
+// A version a retire request may name: whole numbers joined by single dots,
+// with an optional ending such as "-rc1". Nothing else, so "1x", "1..0",
+// "1.0.0.down" and "1.0.0+build" are not versions here.
+const RETIRE_VERSION = /^(\d+(?:\.\d+){0,3})(-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$/;
+
+// A retire version in parts: its numbers, and its ending ("" when it has none).
+function retireVersionParts(version: string): { numbers: number[]; ending: string } | null {
+  const match = RETIRE_VERSION.exec(version);
+  if (!match) return null;
+  return { numbers: match[1].split(".").map(Number), ending: match[2] ?? "" };
+}
+
+/**
+ * The version a retire request names, or why it can't be one. Wider than
+ * normalizePushVersion, because a version saved before that rule (a
+ * "2.0.0-rc1", say) may need retiring too. Stricter than compareVersions,
+ * which reads "1x" and "1.0.0+build" as 1.0.0: retiring must never land on a
+ * version the request did not spell. A leading "v" is dropped.
+ */
+export function readRetireVersion(raw: unknown): { version: string } | { error: string } {
+  if (typeof raw !== "string" || raw.trim() === "") return { error: "Say which version to retire." };
+  const bare = raw.trim().replace(/^v/i, "");
+  if (bare.length > 40 || !RETIRE_VERSION.test(bare)) {
+    const shown = raw.trim().length > 40 ? `${raw.trim().slice(0, 40)}...` : raw.trim();
+    return { error: `"${shown}" is not a version number, such as 1.2.0.` };
+  }
+  return { version: bare };
+}
+
+/**
+ * True when two versions are the same one for retiring: the same numbers
+ * (1.0 and 1.0.0 are one version) and the same ending, letter for letter.
+ * Either one not being a plain version makes this false.
+ */
+export function sameRetireVersion(a: string, b: string): boolean {
+  const left = retireVersionParts(a);
+  const right = retireVersionParts(b);
+  if (!left || !right || left.ending !== right.ending) return false;
+  const length = Math.max(left.numbers.length, right.numbers.length);
+  for (let index = 0; index < length; index += 1) {
+    if ((left.numbers[index] ?? 0) !== (right.numbers[index] ?? 0)) return false;
+  }
+  return true;
+}
+
+/**
+ * The migration file a retire request means, or null. Only a file whose own
+ * version is the requested one (sameRetireVersion) counts, and a file spelled
+ * exactly like the request wins over one spelled another way (v1.0.sql when
+ * 1.0.0 was asked for).
+ */
+export function findRetireTarget(
+  entries: ReadonlyArray<RegistryEntry>,
+  version: string,
+): { ref: RegistryFileRef; version: string } | null {
+  let other: { ref: RegistryFileRef; version: string } | null = null;
+  for (const entry of entries) {
+    const file = readEntry(entry);
+    if (!file || file.isDown || !sameRetireVersion(file.version, version)) continue;
+    const found = { ref: { name: entry.name, sha: entry.sha }, version: file.version };
+    if (file.version === version) return found;
+    other = other ?? found;
+  }
+  return other;
+}
+
+/** The retired note for exactly this version (sameRetireVersion), or null. */
+export function findExactRetiredNote(entries: ReadonlyArray<RegistryEntry>, version: string): RegistryFileRef | null {
+  for (const entry of entries) {
+    const note = retiredNoteVersion(entry);
+    if (note !== null && sameRetireVersion(note, version)) return { name: entry.name, sha: entry.sha };
+  }
+  return null;
 }
 
 /** The version guard's answer. Both refusals carry the family's highest version and the number to use. */
@@ -504,6 +622,97 @@ export function rollbackCommitMessage(kind: RollbackCommitKind, identity: PushId
   return `${identityLine(identity)}: ${ROLLBACK_COMMIT_ENDINGS[kind]}`;
 }
 
+/** The longest reason for retiring a version, in characters. */
+export const MAX_RETIRE_REASON_LENGTH = 500;
+
+// Characters nobody can see, which could hide text or change how a line
+// reads: control characters (all but line break and tab, handled apart), the
+// marks that flip the reading direction, and the zero-width ones.
+const INVISIBLE_IN_REASON =
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+/**
+ * The reason a retire request gives, cleaned, or why it can't be kept.
+ * Absent, null or only spaces mean no reason.
+ *
+ * The reason ends up in a commit message and in a note in GitHub, so every
+ * invisible character is taken out here: control characters, the marks that
+ * flip the reading direction, and zero-width characters. A tab becomes a
+ * space, and every kind of line break becomes "\n". The length limit is
+ * checked on what is left.
+ */
+export function readRetireReason(raw: unknown): { reason: string | null } | { error: string } {
+  if (raw === undefined || raw === null) return { reason: null };
+  if (typeof raw !== "string") return { error: "The reason was sent, but not as text." };
+  const reason = raw
+    .replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")
+    .replace(/\t/g, " ")
+    .replace(INVISIBLE_IN_REASON, "")
+    .trim();
+  if (reason === "") return { reason: null };
+  if (reason.length > MAX_RETIRE_REASON_LENGTH) {
+    return {
+      error: `The reason is ${reason.length} characters long. Keep it to ${MAX_RETIRE_REASON_LENGTH} characters or fewer.`,
+    };
+  }
+  return { reason };
+}
+
+/** The longest retire commit message, in characters. It is always one line. */
+const RETIRE_MESSAGE_MAX = 200;
+
+/**
+ * The commit message that retires a version, always ONE line:
+ * "db/public/orders_fix v1.2.0: retire", then ". Reason: ..." when a reason
+ * was given. Line breaks in the reason become spaces, so a reason can never
+ * add lines (a made-up "Co-authored-by:" trailer, say) to the commit.
+ */
+export function retireCommitMessage(identity: PushIdentity, reason?: string | null): string {
+  const subject = `${identityLine(identity)}: retire`;
+  const why = (reason ?? "").replace(/\s+/g, " ").trim();
+  if (why === "") return subject;
+  const full = `${subject}. Reason: ${why}`;
+  return full.length > RETIRE_MESSAGE_MAX ? `${full.slice(0, RETIRE_MESSAGE_MAX - 3).trimEnd()}...` : full;
+}
+
+// One line of a reason as a Markdown quote line. The characters Markdown
+// reads as formatting get a backslash, so the line shows as typed: it cannot
+// start a heading, a list or a rule, and cannot hold a link or HTML.
+function quotedReasonLine(line: string): string {
+  const text = line
+    .trim()
+    .replace(/[\\`*_[\]<>#|~&]/g, "\\$&")
+    .replace(/^([-+=])/, "\\$1")
+    .replace(/^(\d+)([.)])/, "$1\\$2");
+  return text === "" ? ">" : `> ${text}`;
+}
+
+/**
+ * The text of the note that retires a version, for whoever opens the folder
+ * in GitHub: what retiring did, what it left alone, and how to undo it.
+ * `date` is the day it was retired, shown in UTC. The reason is written as
+ * quoted lines, so nothing in it can pass for a part of the note itself.
+ */
+export function retiredMarkerText(identity: PushIdentity, reason: string | null | undefined, date: Date): string {
+  const why = (reason ?? "").trim();
+  return [
+    `# v${identity.version} of ${identity.scriptName} is retired`,
+    "",
+    "Deploy no longer offers this version to any database, so the versions after it can run.",
+    "",
+    "- Its number stays taken: the next version must be higher.",
+    "- Databases that already ran it keep it, and can still roll it back.",
+    "- Its SQL stays in this folder.",
+    "",
+    `Retired on ${date.toISOString().slice(0, 10)} (UTC).`,
+    "",
+    ...(why === "" ? ["No reason given."] : ["Reason:", "", ...why.split("\n").map(quotedReasonLine)]),
+    "",
+    "To bring it back, delete this file.",
+    "",
+  ].join("\n");
+}
+
 // ── GitHub failures in plain words ──────────────────────────────────────────
 
 /** A short, stable code for each kind of GitHub failure, so a screen never matches on copy. */
@@ -572,6 +781,19 @@ export type PushPreview = {
 };
 
 /**
+ * What to say in place of a "next version" once a version has just been saved
+ * and the script has not changed since.
+ *
+ * The next number is always worked out from the newest version, so straight
+ * after pushing v1.0.0 the screen read "Next version v2.0.0" beside a Push
+ * button that could not be pressed. Nothing is waiting to be pushed then. The
+ * useful next step is to deploy what was saved.
+ */
+export function savedVersionLine(version: string): string {
+  return `v${version.trim()} is saved in GitHub. Deploy it next.`;
+}
+
+/**
  * Describe a push before it happens. `floor` is the family's highest version
  * (applied to the target or published in GitHub; null for a new family),
  * `version` the number the push will use, and `withRollback` whether a
@@ -612,17 +834,4 @@ export function describePush(input: { floor: string | null; version: string; wit
     bump,
     isFirstVersion: false,
   };
-}
-
-/**
- * What to say in place of a "next version" once a version has just been saved
- * and the script has not changed since.
- *
- * The next number is always worked out from the newest version, so straight
- * after pushing v1.0.0 the screen read "Next version v2.0.0" beside a Push
- * button that could not be pressed. Nothing is waiting to be pushed then. The
- * useful next step is to deploy what was saved.
- */
-export function savedVersionLine(version: string): string {
-  return `v${version.trim()} is saved in GitHub. Deploy it next.`;
 }

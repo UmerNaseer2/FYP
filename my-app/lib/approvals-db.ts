@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import pool, { syncMetadataTables } from "./version-db";
+import pool, { syncMetadataTables } from "@/lib/version-db";
 import {
   fingerprintBody,
   rollbackFingerprintBody,
@@ -155,7 +155,7 @@ const COLUMNS = `id, connection_id, schema_name, script_name, target_version,
 /**
  * Hash the exact SQL of a run.
  *
- * The text being hashed is built by lib/approval-fingerprint, which the Deploy
+ * The text being hashed is built by lib/deploy/approval-fingerprint, which the Deploy
  * screen also uses — the screen has to reach the same hex string to know
  * whether the run in front of the user is the approved one. A deploy hashes
  * fingerprintBody and a rollback hashes rollbackFingerprintBody, so the same

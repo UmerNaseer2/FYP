@@ -1,4 +1,4 @@
-// lib/deploy-risk: the one reading of what a run risks, and the forward-only
+// lib/deploy/risk: the one reading of what a run risks, and the forward-only
 // rule. The Deploy page, Version Sync, the apply route and the approvals route
 // all call these, so these tests pin the answers every one of them gets.
 import { louderChangeType } from "@/lib/change-type";

@@ -22,7 +22,7 @@ import {
  *     AND as a CHECK constraint on the table, because a rule enforced only in
  *     application code is one refactor away from not being enforced at all.
  *
- * There is one documented exception (mayDecideOwn in lib/approvals-db). With
+ * There is one documented exception (mayDecideOwn in lib/deploy/approvals-db). With
  * NEXT_PUBLIC_AUTH_BYPASS on there is exactly one principal, so nobody else
  * could decide and the whole path would be untestable. The row records that
  * it happened, in `self_approved`, so it never looks like an approval

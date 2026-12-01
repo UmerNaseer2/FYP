@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AskAdmin } from "@/components/studio/AskAdmin";
 import { TargetPicker, TargetPickerPair } from "@/components/studio/TargetPicker";
@@ -46,6 +46,7 @@ import {
   versionTitle,
 } from "@/lib/version-timeline";
 import { analyseRunRisk, readScriptLevel, scriptLabel } from "@/lib/deploy-risk";
+import { compareVersions } from "@/lib/script-status";
 import { changeLevelWord, normalizeChangeLevel } from "@/lib/change-level";
 import { EXECUTE_CANNOT_BE_READ, ROW_DESTROYING_NOT_BREAKING } from "@/lib/sql-guard";
 import { fingerprintBody } from "@/lib/approval-fingerprint";
@@ -53,10 +54,17 @@ import { countOf } from "@/lib/plural";
 import { utcStamp } from "@/lib/format-date";
 import { apiFetch } from "@/lib/api-fetch";
 import { VersionLine, type LineStep } from "./VersionLine";
+import {
+  readRollbackCheck,
+  rollbackFailedText,
+  rollbackUncheckedText,
+  rollbackWarnedText,
+  summarizeRollbackChecks,
+} from "../deploy/helpers";
 import "@/app/styles/atelier-versionsync.css";
 
 // Version Sync (version replay). Pick a Source (ahead) and a Target (behind).
-// The page compares their applied-script ledgers (lib/version-sync) and shows:
+// The page compares their applied-script ledgers (lib/versions/sync) and shows:
 //   - the versions the Target is missing and can still take, each with the SQL
 //     the Source's ledger stored for it (read-only: it is history);
 //   - the versions the Target lacks but is already past ("Cannot be replayed
@@ -76,7 +84,7 @@ type Connection = {
   name: string;
   host: string;
   database_name: string;
-  /** Who may run migrations on it (lib/connection-access). */
+  /** Who may run migrations on it (lib/connections/access). */
   execute_role?: string | null;
 };
 type Phase = "idle" | "loading" | "error" | "ready";
@@ -110,8 +118,15 @@ function useLedgerSource() {
         const res = await apiFetch(`/api/scripts/schemas?connectionId=${connectionId}`, { cache: "no-store" });
         const data = await res.json();
         if (!active) return;
-        if (Array.isArray(data?.schemas)) setSchemas(data.schemas);
-        else setSchemasError(data?.error ?? "Could not load schemas.");
+        if (Array.isArray(data?.schemas)) {
+          const list: string[] = data.schemas;
+          setSchemas(list);
+          // One schema leaves nothing to choose, so it is picked straight away,
+          // the way the Visualizer and Deploy do.
+          if (list.length === 1) setSchema((current) => (current === "" ? list[0] : current));
+        } else {
+          setSchemasError(data?.error ?? "Could not load schemas.");
+        }
       } catch {
         if (active) setSchemasError("Could not load schemas. Is the database reachable?");
       } finally {
@@ -178,7 +193,7 @@ type Reach = {
   runnable: LedgerEntry[];
   /** The first version the route would refuse, or null when every one can run. */
   stoppedBefore: LedgerEntry | null;
-  reason: "no-sql" | "out-of-order" | null;
+  reason: "no-sql" | "out-of-order" | "retired" | null;
   /** For "out-of-order": the version it would have had to be above. */
   blockedBy: string | null;
 };
@@ -186,23 +201,69 @@ type Reach = {
 /**
  * Cut a replay before the first version the apply route would refuse.
  *
- * Two things stop a run, and the route refuses the WHOLE run for either one:
+ * Three things stop a run, and the route refuses the WHOLE run for any one:
  *   - "no-sql": the Source applied the version before this tool stored the SQL
  *     it ran, so there is nothing to send (the route refuses blank SQL);
  *   - "out-of-order": the version does not move its script group forward
- *     (cutForwardOnly in lib/version-sync, which follows the route's rule).
+ *     (cutForwardOnly in lib/versions/sync, which follows the route's rule);
+ *   - "retired": the version has a retired note in the Target's registry
+ *     folder, and a retired version is never run on a database.
  * Whichever comes first in the list is the one the run stops before.
  */
-function reachOf(entries: LedgerEntry[], targetEntries: LedgerEntry[]): Reach {
+function reachOf(entries: LedgerEntry[], targetEntries: LedgerEntry[], isRetired: IsRetired): Reach {
   const cut = cutForwardOnly(entries, targetEntries);
-  const gap = cut.runnable.findIndex((e) => !e.hasSql);
+  const gap = cut.runnable.findIndex((e) => !e.hasSql || isRetired(e));
   if (gap === -1) return cut;
   return {
     runnable: cut.runnable.slice(0, gap),
     stoppedBefore: cut.runnable[gap],
-    reason: "no-sql",
+    reason: cut.runnable[gap].hasSql ? "retired" : "no-sql",
     blockedBy: null,
   };
+}
+
+/** True for a version the Target's registry folder marks as retired. */
+type IsRetired = (entry: LedgerEntry) => boolean;
+
+/** One retired version in the registry, as /api/github/pull lists it. */
+type RetiredScript = { database: string; schema: string; scriptName: string; version: string };
+
+/**
+ * The retired versions in the GitHub registry, read from the same list Deploy
+ * reads (/api/github/pull). `key` says which pair they are read for, so a new
+ * pick or a re-read asks again. When the list cannot be read (GitHub is not
+ * set up, or did not answer) this is empty and nothing is marked: the apply
+ * route makes the same check and refuses a retired version by itself.
+ */
+function useRetiredScripts(key: string): RetiredScript[] {
+  const [retired, setRetired] = useState<RetiredScript[]>([]);
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    (async () => {
+      let found: RetiredScript[] = [];
+      try {
+        const res = await apiFetch("/api/github/pull", { cache: "no-store" });
+        const data = res.ok ? ((await res.json()) as { scripts?: unknown }) : null;
+        const scripts = Array.isArray(data?.scripts) ? (data.scripts as Array<Record<string, unknown>>) : [];
+        found = scripts
+          .filter((script) => script && script.retired === true)
+          .map((script) => ({
+            database: String(script.database_name ?? ""),
+            schema: String(script.schema_name ?? ""),
+            scriptName: String(script.script_name ?? ""),
+            version: String(script.version ?? ""),
+          }));
+      } catch {
+        found = [];
+      }
+      if (active) setRetired(found);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [key]);
+  return retired;
 }
 
 /** Why a run stops before `reach.stoppedBefore`, as one sentence ("" when it does not stop). */
@@ -212,6 +273,9 @@ function stopSentence(reach: Reach): string {
   const label = scriptLabel(stop.scriptName, stop.version);
   if (reach.reason === "no-sql") {
     return `${label} was applied to the Source before this tool stored the SQL it ran, so there is nothing to replay for it.`;
+  }
+  if (reach.reason === "retired") {
+    return `${label} is retired in the GitHub registry, and a retired version can't be run on a database.`;
   }
   // For a missing version blockedBy is always a version earlier in the same
   // list (the list only holds versions above the Target's head), which is why
@@ -227,8 +291,8 @@ function stopSentence(reach: Reach): string {
  * Send versions to the apply route as ONE run, which it applies in ONE
  * transaction: every version in it applies, or none does.
  *
- * The answer is read by readReplayAnswer (lib/version-sync), which reads a
- * failure with readApplyFailure (lib/apply-failure), the same reading Deploy
+ * The answer is read by readReplayAnswer (lib/versions/sync), which reads a
+ * failure with readApplyFailure (lib/deploy/apply-failure), the same reading Deploy
  * uses:
  *   refused      a 4xx other than 422: the route turned the run away and none
  *                of its versions were applied;
@@ -252,7 +316,7 @@ async function sendReplay({
   sourceSchema: string;
   entries: LedgerEntry[];
   dryRun: boolean;
-}): Promise<ReplayOutcome> {
+}): Promise<ReplayOutcome & { brokenRollback?: BrokenRollback | null; rollbackToRead?: string | null }> {
   let res: Response;
   try {
     res = await apiFetch("/api/scripts/apply", {
@@ -292,7 +356,63 @@ async function sendReplay({
   } catch {
     data = null;
   }
-  return readReplayAnswer(res.status, data);
+  const outcome = readReplayAnswer(res.status, data);
+  // A clean dry run also tried each version's rollback. One that failed is a
+  // warning beside the clean result, not a failure of the dry run.
+  return dryRun && outcome.ok
+    ? { ...outcome, brokenRollback: firstBrokenRollback(data), rollbackToRead: rollbackToRead(data) }
+    : outcome;
+}
+
+/** A version whose rollback failed when the dry run tried it. */
+type BrokenRollback = { label: string; error?: string };
+
+/**
+ * The newest version whose rollback failed in a dry run, if any. The apply
+ * route tries rollbacks newest first and stops at the first failure, so there
+ * is at most one.
+ */
+function firstBrokenRollback(answer: ReplayAnswer | null): BrokenRollback | null {
+  const results = Array.isArray(answer?.results) ? (answer.results as unknown[]) : [];
+  for (const result of results) {
+    const check = readRollbackCheck(result);
+    if (check.rollbackCheck !== "failed") continue;
+    const row = result as { script_name?: unknown; version?: unknown };
+    const name = typeof row.script_name === "string" ? row.script_name : "";
+    const version = typeof row.version === "string" ? row.version : "";
+    return { label: scriptLabel(name, version), error: check.rollbackError };
+  }
+  return null;
+}
+
+/**
+ * What else a clean dry run has to say about the rollbacks it tried: one it
+ * could not check, or one that ran with warnings from PostgreSQL. Null when
+ * there is nothing to add.
+ */
+function rollbackToRead(answer: ReplayAnswer | null): string | null {
+  const results = Array.isArray(answer?.results) ? (answer.results as unknown[]) : [];
+  const labelOf = (index: number) => {
+    const row = (results[index] ?? {}) as { script_name?: unknown; version?: unknown };
+    return scriptLabel(
+      typeof row.script_name === "string" ? row.script_name : "",
+      typeof row.version === "string" ? row.version : ""
+    );
+  };
+  const summary = summarizeRollbackChecks(results.map(readRollbackCheck));
+  const lines: string[] = [];
+  if (summary.unchecked) lines.push(rollbackUncheckedText(labelOf(summary.unchecked.index), summary.unchecked.note));
+  if (summary.warned) lines.push(rollbackWarnedText(labelOf(summary.warned.index), summary.warned.warnings));
+  return lines.length > 0 ? lines.join(" ") : null;
+}
+
+/**
+ * A saved connection and schema, named so two databases with the same schema
+ * name cannot be mixed up: "Staging, public". Just the schema when the
+ * connection's name is not known.
+ */
+function placeName(connectionName: string, schema: string): string {
+  return connectionName ? `${connectionName}, ${schema}` : schema;
 }
 
 /** What a failed replay's banner says. Every one offers to read the Target's ledger again. */
@@ -319,6 +439,19 @@ export default function VersionSyncPage() {
 
   const source = useLedgerSource();
   const target = useLedgerSource();
+
+  // Deploy's Verify step links here with the database it just deployed to
+  // (?source=<connection id>&sourceSchema=<schema>), so it arrives picked as
+  // the Source. Read once, from the address, when the page opens.
+  const { setConnectionId: setSourceConnection, setSchema: setSourceSchema } = source;
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search);
+    const connection = asked.get("source") ?? "";
+    if (!/^\d+$/.test(connection)) return;
+    setSourceConnection(connection);
+    const schemaName = asked.get("sourceSchema") ?? "";
+    if (schemaName) setSourceSchema(schemaName);
+  }, [setSourceConnection, setSourceSchema]);
 
   // A replay writes to the Target through the same route Deploy uses, so it
   // follows the same rules: "Deploy: Run" and the connection's "who may run".
@@ -352,15 +485,29 @@ export default function VersionSyncPage() {
     return diffLedgers(source.entries, target.entries);
   }, [source.entries, target.entries]);
 
+  const targetConnection = connections.find((c) => String(c.id) === target.connectionId) ?? null;
+  const targetDatabase = targetConnection?.database_name ?? "";
+
+  // The versions retired in the Target's registry folder. A replay writes to
+  // the Target, so its folder is the one the apply route checks.
+  const [retiredTry, setRetiredTry] = useState(0);
+  const retiredScripts = useRetiredScripts(
+    target.connectionId && target.schema ? `${target.connectionId} ${target.schema} ${retiredTry}` : "",
+  );
+  const isRetired = useMemo<IsRetired>(() => {
+    const here = retiredScripts.filter((r) => r.database === targetDatabase && r.schema === target.schema);
+    return (entry) =>
+      here.some((r) => r.scriptName === entry.scriptName && compareVersions(r.version, entry.version) === 0);
+  }, [retiredScripts, targetDatabase, target.schema]);
+
   // How far a run down the missing list can get before the apply route would
   // refuse a version (reachOf). Run buttons are offered only on rows it reaches.
   const reach = useMemo(() => {
     if (diff === null || target.entries === null) return null;
-    return reachOf(diff.missing, target.entries);
-  }, [diff, target.entries]);
-
-  const targetConnection = connections.find((c) => String(c.id) === target.connectionId) ?? null;
-  const targetDatabase = targetConnection?.database_name ?? "";
+    return reachOf(diff.missing, target.entries, isRetired);
+  }, [diff, target.entries, isRetired]);
+  // The Target as sentences name it: the saved connection, then the schema.
+  const targetPlace = placeName(targetConnection?.name ?? "", target.schema);
   // Who may replay onto the Target. A role that may not run here by itself
   // gets the Run buttons too, and the check then asks an Admin to approve that
   // exact replay (askToRun). Only a read-only connection has nothing to press.
@@ -404,7 +551,7 @@ export default function VersionSyncPage() {
   // under the list; it is here so a run the route would refuse is never sent.
   function requestApply(entries: LedgerEntry[]) {
     if (entries.length === 0 || target.entries === null) return;
-    const check = reachOf(entries, target.entries);
+    const check = reachOf(entries, target.entries, isRetired);
     if (check.stoppedBefore) {
       setApplyDone("");
       setRegistryNote(null);
@@ -429,8 +576,8 @@ export default function VersionSyncPage() {
     setRegistryNote(null);
     setProgress(
       entries.length === 1
-        ? `Replaying ${scriptLabel(entries[0].scriptName, entries[0].version)} onto ${target.schema}…`
-        : `Replaying ${entries.length} versions onto ${target.schema} in one transaction…`,
+        ? `Replaying ${scriptLabel(entries[0].scriptName, entries[0].version)} onto ${targetPlace}…`
+        : `Replaying ${entries.length} versions onto ${targetPlace} in one transaction…`,
     );
 
     const result = await sendReplay({
@@ -488,7 +635,7 @@ export default function VersionSyncPage() {
         appliedAt,
       });
     }
-    setApplyDone(`Replayed ${countOf(entries.length, "version")} onto ${target.schema}.`);
+    setApplyDone(`Replayed ${countOf(entries.length, "version")} onto ${targetPlace}.`);
     // A replayed version's SQL came from the Source's ledger, so the Target's
     // registry folder had no file for it until the apply route wrote one. This
     // is the case spec 07's automatic push exists for, so say plainly what
@@ -617,6 +764,7 @@ export default function VersionSyncPage() {
                   source={source}
                   target={target}
                   reach={reach}
+                  isRetired={isRetired}
                   multiFamily={multiFamily}
                   apply={{
                     applying,
@@ -628,6 +776,8 @@ export default function VersionSyncPage() {
                     onReread: () => {
                       setApplyError(null);
                       target.retry();
+                      // A refusal can also mean a version was retired since.
+                      setRetiredTry((n) => n + 1);
                     },
                     mayRun,
                     askToRun,
@@ -651,6 +801,7 @@ export default function VersionSyncPage() {
         connectionId={target.connectionId}
         schema={target.schema}
         databaseName={targetDatabase}
+        connectionName={targetConnection?.name ?? ""}
         sourceSchema={source.schema}
         diverged={diff?.diverged.length ?? 0}
         askToRun={askToRun}
@@ -708,12 +859,13 @@ type ApplyCtl = {
 
 // ── The diff result: status, missing list, what cannot run, timeline ────────
 function Result({
-  diff, source, target, reach, multiFamily, apply,
+  diff, source, target, reach, isRetired, multiFamily, apply,
 }: {
   diff: ReturnType<typeof diffLedgers>;
   source: Side;
   target: Side;
   reach: Reach;
+  isRetired: IsRetired;
   multiFamily: boolean;
   apply: ApplyCtl;
 }) {
@@ -766,6 +918,24 @@ function Result({
       ? ` It also has ${countOf(diff.diverged.length, "version")} the Source does not. See below.`
       : "");
 
+  // Versions only the Target has, in plain words. A client tester read
+  // "diverged" as broken, but after Compare then Deploy it is the usual state:
+  // the Source was changed by hand, and only a run through this app (Deploy,
+  // Quick run or a replay here) records a version.
+  const divergedCount = diff.diverged.length;
+  const them = divergedCount === 1 ? "it" : "them";
+  const divergedTitle = `The Target has ${countOf(divergedCount, "version")} the Source doesn't`;
+  const divergedHelp =
+    `That is normal when the Target got ${them} from Deploy or Quick run and the Source never ran ${them}, ` +
+    "for example because the Source was changed by hand, which records no version. " +
+    `Version Sync only copies the Source's versions to the Target, so it never runs or undoes ${them}. ` +
+    "To check whether the two schemas match, compare them in Compare & Author.";
+
+  const sourceEmptyHelp =
+    "A version is recorded each time Deploy, Quick run or a replay here runs a script on a database. " +
+    "Nothing has run on the Source that way, so there is nothing to copy. Changes made by hand record no version. " +
+    "Pick a Source that got its changes through Deploy, or compare the two schemas in Compare & Author.";
+
   // The note behind the "?" beside the list's title. It only describes Run
   // buttons that are on the page. The longer account is in lib/help/versionsync.
   const listHelp =
@@ -784,6 +954,9 @@ function Result({
           ? `Replay ${reachable === 1 ? "the version" : "the versions"} before it first; then, if`
           : "If") +
         ` the GitHub registry still has ${stopLabel}, deploy it to the Target from the Deploy screen, and this list moves past it.`
+      : reach.reason === "retired"
+        ? (reachable > 0 ? `Replay ${reachable === 1 ? "the version" : "the versions"} before it first. ` : "") +
+          `To bring ${stopLabel} back, delete its retired note in GitHub, then reload this page.`
       : reach.reason === "out-of-order" && stop
         ? `Replay ${reachable === 1 ? "the version" : "the versions"} listed before it first: once ` +
           `${scriptLabel(stop.scriptName, reach.blockedBy ?? "")} is on the Target, ${stopLabel} moves to ` +
@@ -873,10 +1046,8 @@ function Result({
             <div className="vs-calm vs-calm--plain">
               <span className="vs-calm-ico"><InfoIcon size={20} /></span>
               <div>
-                <b>The Source has no applied scripts</b>
-                <p>
-                  Its ledger is empty, so there&apos;s nothing to replay. Pick a Source that has migrations applied.
-                </p>
+                <b>The Source has no recorded versions</b>
+                <p>{sourceEmptyHelp}</p>
               </div>
             </div>
           ) : inSync ? (
@@ -973,6 +1144,7 @@ function Result({
                       <div className="vs-row-top">
                         <b>{displayVersion(e.version, true)}</b>
                         <ChangeLevelPill level={normalizeChangeLevel(e.changeType)} />
+                        {isRetired(e) && <span className="pill pill-drift">Retired</span>}
                         {title !== null && <span className="vs-row-title">{title}</span>}
                       </div>
                       <div className="vs-row-meta">
@@ -1012,7 +1184,11 @@ function Result({
                             </button>
                           ) : null
                         ) : i === reachable ? (
-                          <span className="vs-stopnote">Runs stop before this version</span>
+                          <span className="vs-stopnote">
+                            {reach.reason === "retired"
+                              ? "Retired, so it can't be replayed. Runs stop before this version"
+                              : "Runs stop before this version"}
+                          </span>
                         ) : (
                           <span className="vs-stopnote">Can&apos;t be reached yet: runs stop before {stopLabel}</span>
                         )}
@@ -1056,12 +1232,8 @@ function Result({
         <div className="banner vs-amber">
           <AlertTriangleIcon size={16} className="ico" />
           <div className="body">
-            <div className="title">These schemas have diverged.</div>
-            <div className="help mt-0.5">
-              The Target has {countOf(diff.diverged.length, "version")}{" "}
-              the Source doesn&apos;t. They&apos;re on different branches.
-              Review before syncing; nothing is merged automatically.
-            </div>
+            <div className="title">{divergedTitle}</div>
+            <div className="help mt-0.5">{divergedHelp}</div>
             {/* "Review before syncing" needs something to review, so the
                 stored script is one click away here. */}
             {diff.diverged.map((e) => (
@@ -1114,6 +1286,8 @@ type ReplayDialogProps = {
   connectionId: string;
   schema: string;
   databaseName: string;
+  /** The Target's saved connection name, so the dialog can say which database. */
+  connectionName?: string;
   sourceSchema: string;
   /** How many versions only the Target has. */
   diverged: number;
@@ -1151,10 +1325,14 @@ function ReplayBody({
   connectionId,
   schema,
   databaseName,
+  connectionName = "",
   sourceSchema,
   diverged,
   askToRun,
 }: Omit<ReplayDialogProps, "entries"> & { entries: LedgerEntry[]; titleId: string }) {
+  // Two saved connections can share a schema name, so every sentence here
+  // names the connection too.
+  const place = placeName(connectionName, schema);
   const { user, roleLabel, bypass, can } = useUser();
   const orgPath = useOrgHref();
   // Each of these is a box an admin ticks for a role on the Admin screen.
@@ -1240,7 +1418,7 @@ function ReplayBody({
   // ── Approval ──────────────────────────────────────────────────────────────
   // The route claims an approval by the run's fingerprint: these exact
   // scripts, in this order, on this schema. Worked out here the same way
-  // (lib/approval-fingerprint), so the panel can say whether one covers it.
+  // (lib/deploy/approval-fingerprint), so the panel can say whether one covers it.
   const fingerprint = useMemo(
     () =>
       fingerprintBody(
@@ -1263,7 +1441,7 @@ function ReplayBody({
       () => {
         if (active) {
           setHashError(
-            "This browser cannot check the approval, because crypto.subtle needs https or localhost. Open the app over https to approve a run.",
+            "This browser could not hash the run to check its approval. Reload the page and try again.",
           );
         }
       },
@@ -1463,7 +1641,13 @@ function ReplayBody({
 
   // ── Dry run ───────────────────────────────────────────────────────────────
   const [dryRunning, setDryRunning] = useState(false);
-  const [dryResult, setDryResult] = useState<{ ok: boolean; title: string; detail: string } | null>(null);
+  const [dryResult, setDryResult] = useState<{ ok: boolean; title: string; detail: string; warn?: boolean } | null>(null);
+  // The result lands at the bottom of a long, scrolling dialog, so it is
+  // brought into view when it arrives.
+  const dryResultRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (dryResult) dryResultRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [dryResult]);
 
   async function rehearse() {
     setDryRunning(true);
@@ -1471,10 +1655,22 @@ function ReplayBody({
     const result = await sendReplay({ connectionId, schemaName: schema, sourceSchema, entries, dryRun: true });
     setDryRunning(false);
     if (result.ok) {
+      const broken = result.brokenRollback ?? null;
       setDryResult({
         ok: true,
-        title: `Dry run clean: rehearsed ${countOf(count, "version")} on ${schema}. Nothing was written.`,
-        detail: "",
+        title: `Dry run clean: rehearsed ${countOf(count, "version")} on ${place}. Nothing was written.`,
+        // A replay carries the Source's rollback as it is, so there is no
+        // script to fix here. The reader still needs to know before the
+        // real run saves it.
+        detail: broken
+          ? rollbackFailedText(
+              broken.label,
+              broken.error,
+              "The replay saves this rollback on the Target as it is, and it can't be changed afterwards. " +
+                "Rolling this version back there later would fail the same way."
+            )
+          : (result.rollbackToRead ?? ""),
+        warn: broken !== null || Boolean(result.rollbackToRead),
       });
       return;
     }
@@ -1512,8 +1708,10 @@ function ReplayBody({
         ? "Both buttons stay off until the Target's tracking record can be read."
         : askToRun
           ? awaitingApproval
-            ? "Replay needs an Admin's approval first. A dry run is not open to you here."
-            : "A dry run is not open to you here. The approved replay is."
+            ? "Replay needs an Admin's approval first. A dry run runs the same SQL on the live database, " +
+              "so your role can't start one here either."
+            : "A dry run runs the same SQL on the live database, so your role can't start one here. " +
+              "The approved replay is open to you."
           : "";
 
   const louderSentence =
@@ -1536,18 +1734,24 @@ function ReplayBody({
     <div className="vs-dialog">
       <div className="vs-dialog-head">
         <h4 id={titleId}>
-          Replay {runName} onto {schema}?
+          Replay {runName} onto {place}?
         </h4>
         <p>
           {"This runs on "}
-          <b className="mono">{schema}</b>
-          {`${databaseName ? ` (${databaseName})` : ""}, a live database, as one transaction: every version in it applies, or none does${
+          {connectionName ? <b>{connectionName}</b> : <b className="mono">{schema}</b>}
+          {`${
+            connectionName
+              ? ` (${databaseName ? `${databaseName}.` : ""}${schema})`
+              : databaseName
+                ? ` (${databaseName})`
+                : ""
+          }, a live database, as one transaction: every version in it applies, or none does${
             enumCount > 0 ? ", apart from the enum values named below" : ""
           }.`}
         </p>
         {diverged > 0 && (
           <p className="vs-warn-text">
-            {`The schemas have diverged: the Target has ${countOf(diverged, "version")} the Source does not, so a replayed script may clash with the Target's own changes.`}
+            {`The Target has ${countOf(diverged, "version")} the Source does not, so a replayed script may clash with the Target's own changes.`}
           </p>
         )}
       </div>
@@ -1758,14 +1962,19 @@ function ReplayBody({
 
           {dryResult &&
             (dryResult.ok ? (
-              <div className="banner vs-good">
+              <div className="banner vs-good" role="status" ref={dryResultRef}>
                 <CheckIcon size={16} className="ico" />
                 <div className="body">
                   <div className="title">{dryResult.title}</div>
+                  {dryResult.detail && (
+                    <div className={dryResult.warn ? "help mt-0.5 vs-warn-text" : "help mt-0.5"}>
+                      {dryResult.detail}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
-              <div className="banner">
+              <div className="banner" role="alert" ref={dryResultRef}>
                 <AlertTriangleIcon size={16} className="ico" />
                 <div className="body">
                   <div className="title">{dryResult.title}</div>

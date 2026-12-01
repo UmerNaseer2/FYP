@@ -28,8 +28,15 @@ import { readApplications } from "@/lib/application-read";
 import { archiveAppliedVersions, type ArchivedVersion } from "@/lib/registry-archive";
 import { isTrialOrg } from "@/lib/trial-rules";
 import { trialSqlProblem, trialSqlRefusal } from "@/lib/trial-sql-guard";
+import { retiredRunMessage, retiredVersionsInRun } from "@/lib/github/retired-versions";
 import { randomUUID } from "node:crypto";
 import { isRunId } from "@/lib/run-id";
+import { warningCollector } from "@/lib/deploy/run-warnings";
+import {
+  REHEARSAL_LOST_ITS_PLACE,
+  rehearsalOnlyFailure,
+  rollbackKeepsItsEffects,
+} from "@/lib/deploy/rollback-rehearsal";
 import {
   beginCommit,
   BUSY_CHECK_FAILED_MESSAGE,
@@ -37,6 +44,7 @@ import {
   DUPLICATE_RUN_MESSAGE,
   keepFirstClientError,
   prepareRunTransaction,
+  QUERY_CANCELED,
   registerRun,
   runLimits,
   runStopMessage,
@@ -79,7 +87,7 @@ type ScriptJob = {
   /**
    * The level stored in script_patch.change_type and handed to lineage: the
    * SQL's own level, raised to the caller's change_type when that is louder
-   * (lib/deploy-risk's readScriptLevel). Never "unknown".
+   * (lib/deploy/risk's readScriptLevel). Never "unknown".
    */
   changeType: ScriptChangeType;
   sourceRef: string | null;
@@ -101,7 +109,201 @@ type ScriptOutcome = {
   /** How many statements PostgreSQL ran for it. */
   statements?: number;
   error?: string;
+  /**
+   * What PostgreSQL warned about while it ran, such as an owner change the
+   * login may not make (see lib/deploy/run-warnings.ts). Left out when it
+   * raised none.
+   */
+  warnings?: string[];
+  /** How many warnings came after the ones listed. */
+  moreWarnings?: number;
+  /**
+   * Dry runs only: how this version's rollback (down) script did when the
+   * rehearsal tried it. "none" means the version carries no rollback, and
+   * "not_checked" means the rehearsal stopped at a later version first.
+   * A warning only: it never fails the dry run. See rehearseRollbacks.
+   */
+  rollbackCheck?: RollbackCheck;
+  /** What PostgreSQL said when the rollback failed in the rehearsal. */
+  rollbackError?: string;
+  /** What PostgreSQL warned about while the rollback ran in the rehearsal. */
+  rollbackWarnings?: string[];
+  /**
+   * Why a rollback is "not_checked", in plain words, when the reason is its
+   * own: it was not safe to try, or the try was cut short. Left out for a
+   * rollback that was simply never reached.
+   */
+  rollbackNote?: string;
 };
+
+type RollbackCheck = "ok" | "failed" | "none" | "not_checked";
+
+/**
+ * Errors that say the run itself was cut short, not that a rollback script is
+ * wrong: a statement someone cancelled, or a session the database ended.
+ * rehearseRollbacks hands these on to the route's catch block, which already
+ * knows how to word each one.
+ *
+ * A lock that never came free (55P03) and the statement time limit (57014,
+ * "statement timeout") are NOT in this list. Inside the rehearsal they end
+ * the rehearsal only: the migrations themselves ran, so the dry run's result
+ * stands. See rehearsalOnlyFailure.
+ */
+const RUN_CUT_SHORT_CODES = new Set(["25P03", "57P01", "57P02", "57P03"]);
+
+/** True when this failure of a rollback script means the whole run must stop. */
+function rehearsalCutShort(failure: unknown): boolean {
+  const code = (failure as { code?: string } | null)?.code;
+  if (!code) return false;
+  if (RUN_CUT_SHORT_CODES.has(code)) return true;
+  // 57014 with any wording but the time limit's: Stop, maybe pressed on
+  // another copy of the app, or an administrator's cancel.
+  const said = failure instanceof Error ? failure.message : String(failure);
+  return code === QUERY_CANCELED && !/statement timeout/i.test(said);
+}
+
+/**
+ * Dry runs only: try each version's rollback (down) script, newest first.
+ *
+ * A real run stores the rollback beside the version and nothing changes it
+ * afterwards, so a rollback that cannot run is otherwise found on the day
+ * someone needs it. The dry run has just run every migration inside its
+ * transaction, which is the one moment the rollbacks can be tried against the
+ * schema they will meet.
+ *
+ * Everything here happens inside a SAVEPOINT that is rolled back, and the
+ * caller rolls the whole transaction back straight after. The savepoint's
+ * name ends in random letters, so a rollback script cannot name it. The
+ * checks are the ones the migrations get: the same script check, the same
+ * run settings before each script, and the same transaction id check
+ * afterwards. A rollback that ends the transaction throws
+ * ScriptEndedTransactionError and the route reports it the way it reports a
+ * migration that did.
+ *
+ * It stops at the first rollback that fails or cannot be checked, and at the
+ * first version with no rollback, because the versions before it would then
+ * be tried against a schema their rollback will never meet. Those stay
+ * "not_checked".
+ *
+ * A rollback is "not_checked", with the reason in rollbackNote, when:
+ *   - it calls something a ROLLBACK does not undo, such as setval (it is
+ *     then not run at all);
+ *   - it waited too long for a lock, or hit the statement time limit;
+ *   - it failed for a reason that only exists inside the dry run's
+ *     transaction (lib/deploy/rollback-rehearsal.ts).
+ *
+ * Whatever happens to a rollback is written on its outcome and nothing else:
+ * the dry run still succeeds. Only a run that was stopped, a session that
+ * ended, or a rollback that ended the transaction fails it.
+ */
+async function rehearseRollbacks(
+  client: PoolClient,
+  queue: ScriptJob[],
+  outcomes: ScriptOutcome[],
+  check: {
+    runSettings: RunSettings;
+    runTransactionId: string | null;
+    entry: RunEntry;
+    clientError: () => unknown;
+  }
+): Promise<void> {
+  queue.forEach((job, index) => {
+    outcomes[index].rollbackCheck = job.downSql ? "not_checked" : "none";
+  });
+
+  // Hex only, so the name needs no quoting.
+  const savepoint = `rollback_rehearsal_${randomUUID().replace(/-/g, "")}`;
+  const endedTransaction = (job: ScriptJob) =>
+    new ScriptEndedTransactionError(
+      `The rollback of ${scriptLabel(job.scriptName, job.version)} ended this run's transaction ` +
+        `itself (with a COMMIT, END or ROLLBACK the script check did not recognise).`
+    );
+
+  await client.query(`SAVEPOINT ${savepoint}`);
+  for (let index = queue.length - 1; index >= 0; index--) {
+    const job = queue[index];
+    const outcome = outcomes[index];
+    if (!job.downSql) break;
+    throwIfStopped(check.entry);
+
+    // Step 3 already refused a rollback with a COMMIT in it. Asked again
+    // here so this function is safe whoever calls it.
+    if (containsTransactionControl(job.downSql)) {
+      outcome.rollbackCheck = "failed";
+      outcome.rollbackError = "It contains a COMMIT, END or ROLLBACK statement.";
+      break;
+    }
+
+    // A call the dry run's ROLLBACK would not take back. Not run at all.
+    const keeps = rollbackKeepsItsEffects(job.downSql);
+    if (keeps) {
+      outcome.rollbackNote = keeps;
+      break;
+    }
+
+    await applyRunSettings(client, check.runSettings);
+    const collector = warningCollector();
+    client.on("notice", collector.listener);
+    let failure: unknown = null;
+    try {
+      await client.query(job.downSql);
+    } catch (error) {
+      failure = error;
+    } finally {
+      client.off("notice", collector.listener);
+    }
+
+    if (failure) {
+      if (check.entry.stopReason || check.clientError() || rehearsalCutShort(failure)) {
+        throw failure;
+      }
+      const notTheScript = rehearsalOnlyFailure(failure);
+      if (notTheScript) {
+        outcome.rollbackNote = notTheScript;
+      } else {
+        outcome.rollbackCheck = "failed";
+        outcome.rollbackError = failure instanceof Error ? failure.message : String(failure);
+      }
+      // The failed statement left the transaction refusing every statement.
+      // Going back to the savepoint is what makes it usable again, so the id
+      // check below it can be asked. If the savepoint is gone, nothing can be
+      // asked: the rollback either ended the transaction before it failed or
+      // released a savepoint from before the rehearsal, and the two cannot be
+      // told apart from here. So that is reported as the first, the careful
+      // answer.
+      try {
+        await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+      } catch (savepointError) {
+        if (check.clientError()) throw savepointError;
+        throw endedTransaction(job);
+      }
+      if ((await currentTransactionId(client)) !== check.runTransactionId) throw endedTransaction(job);
+      return;
+    }
+
+    if ((await currentTransactionId(client)) !== check.runTransactionId) throw endedTransaction(job);
+    outcome.rollbackCheck = "ok";
+    const warned = collector.result();
+    if (warned.warnings?.length) outcome.rollbackWarnings = warned.warnings;
+  }
+
+  // Every rollback that ran had its transaction id checked just above, so
+  // this is still the run's own transaction. If the savepoint is gone all the
+  // same, a rollback released a savepoint from before the rehearsal. The
+  // caller's ROLLBACK undoes everything either way, so this is a rehearsal
+  // that can't be trusted, not a failed dry run.
+  try {
+    await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+  } catch (savepointError) {
+    if (check.clientError()) throw savepointError;
+    outcomes.forEach((outcome) => {
+      if (outcome.rollbackCheck !== "ok") return;
+      outcome.rollbackCheck = "not_checked";
+      outcome.rollbackNote = REHEARSAL_LOST_ITS_PLACE;
+      delete outcome.rollbackWarnings;
+    });
+  }
+}
 
 /**
  * The part of a node-postgres result the dry-run report reads.
@@ -437,7 +639,7 @@ async function ledgerExists(client: PoolClient, quotedSchema: string): Promise<b
 /**
  * Check the run against the versions this schema has already applied: each
  * version of a script must be above every version of it in script_patch.
- * The rule itself is lib/deploy-risk's checkForwardOnly; this only reads the
+ * The rule itself is lib/deploy/risk's checkForwardOnly; this only reads the
  * ledger for it, and only the run's own scripts. The caller makes sure the
  * table exists.
  */
@@ -496,7 +698,7 @@ function rolledBackOutcomes(
   );
 }
 
-// Bare COMMIT / ROLLBACK detection lives in lib/sql-guard so the deploy page's
+// Bare COMMIT / ROLLBACK detection lives in lib/sql/guard so the deploy page's
 // client-side pre-check uses the exact same rule (and the dollar-quote-aware
 // stripping) as this server route — see containsTransactionControl import above.
 
@@ -508,7 +710,7 @@ function rolledBackOutcomes(
  * a run that reached its transaction and rolled back (a lock timeout after
  * BEGIN is a 503 too). A screen that cannot tell them apart sends the operator
  * looking for a ledger table or an enum value that was never written.
- * lib/apply-failure is the reading of it.
+ * lib/deploy/apply-failure is the reading of it.
  */
 function answerBeforeRun(body: Record<string, unknown>, init: { status: number }) {
   return NextResponse.json({ ...body, nothingRan: true }, init);
@@ -568,7 +770,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
      * real apply does outside the transaction.
      */
     dryRun?: boolean;
-    /** Names this run for the Stop button: see lib/run-limits.ts. */
+    /** Names this run for the Stop button: see lib/deploy/run-limits.ts. */
     runId?: unknown;
   };
 
@@ -760,7 +962,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
       // The SQL's own level (its stamp, else what its statements read as),
       // raised to the caller's change_type when that is louder and never
       // lowered by it; a missing or "unknown" change_type is ignored. The rule
-      // lives in lib/deploy-risk, so the Deploy page's warning and this row agree.
+      // lives in lib/deploy/risk, so the Deploy page's warning and this row agree.
       changeType: readScriptLevel({
         sqlContent: raw.sql_content,
         changeType: raw.change_type,
@@ -913,11 +1115,33 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
   }
   const targetPool = getPoolForConfig(targetConfig);
 
+  // ─── 4a-2. A retired version is never run ────────────────────────────────
+  //
+  // Retiring a version (POST /api/github/retire) leaves a note beside it in
+  // the registry. Deploy stops offering it, but a screen is a courtesy, so the
+  // rule is kept here: a request that names a retired version is refused, dry
+  // run or real, whichever screen or tool sent it. Asked before the approval is
+  // claimed and before the target is touched. When the registry cannot be read
+  // the run goes on (retiredVersionsInRun says why). Rollback has no such
+  // check: a database that ran a retired version may still undo it.
+  const retiredInRun = await retiredVersionsInRun({
+    owner: gate.principal,
+    database: connRow.database_name,
+    schema: schemaName,
+    versions: queue.map((job) => ({ scriptName: job.scriptName, version: job.version })),
+  });
+  if (retiredInRun.length > 0) {
+    return answerBeforeRun(
+      { code: "version_retired", error: retiredRunMessage(retiredInRun), retired: retiredInRun },
+      { status: 409 }
+    );
+  }
+
   // ─── 4b. Somebody who may not run here needs their own approval ─────────────
   //
   // Somebody whose role may run here just runs: nothing waits for anyone.
   // Anybody else (step 4a) may run only with an approval given to them, for
-  // this exact run. See lib/approvals-db for the rule, and for the CHECK
+  // this exact run. See lib/deploy/approvals-db for the rule, and for the CHECK
   // constraint that stops anyone approving their own ask.
   //
   // Claimed BEFORE the run, not after. An approval authorises one run, so the
@@ -1019,7 +1243,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
 
   // Errors the connection reports on its own, such as the database ending the
   // session between two queries. Without a listener one would crash the whole
-  // server. The first is kept, and the run reports it (lib/run-limits.ts).
+  // server. The first is kept, and the run reports it (lib/deploy/run-limits.ts).
   const clientError = keepFirstClientError(client);
 
   // Derive the quoted schema identifier once — used in every query below.
@@ -1293,7 +1517,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
     //
     // statement_timeout goes alongside it, generous on purpose: a migration
     // that rewrites a large table legitimately takes minutes, so a real run
-    // allows each statement half an hour (lib/run-limits.ts). The limit is
+    // allows each statement half an hour (lib/deploy/run-limits.ts). The limit is
     // there only so that a statement that never ends, such as
     // pg_sleep(100000) or a runaway query, cannot hold the connection for
     // good. A dry run is rolled back whatever happens, so it gets a shorter
@@ -1324,7 +1548,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
     };
 
     // Put the settings in place (lock_timeout, statement_timeout,
-    // search_path, and reading strings the way lib/sql-guard did when it
+    // search_path, and reading strings the way lib/sql/guard did when it
     // checked the scripts), then note which transaction this is. Each script
     // is checked against that id after it runs: see lib/script-transaction.
     await applyRunSettings(client, runSettings);
@@ -1341,7 +1565,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
     const ledgerReady = dryRun ? await ledgerExists(client, quotedSchema) : true;
 
     // Lock every script family in the run: one lock per family, sorted, before
-    // any per-version lock (lib/family-lock explains both rules). A deploy and
+    // any per-version lock (lib/versions/family-lock explains both rules). A deploy and
     // a rollback of the same family name different versions, so only this
     // lock makes one wait for the other. failedJob is still null here, so a
     // lock timeout reads as "This run" rather than blaming one migration.
@@ -1475,9 +1699,21 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
       //
       // A failure here throws to the catch block, which rolls the whole run back
       // — including every migration already run in this loop.
-      const execution = (await client.query(job.sqlContent)) as unknown as
-        | PgExecResult
-        | PgExecResult[];
+      //
+      // The warnings PostgreSQL sends meanwhile go on this version's outcome
+      // (see lib/deploy/run-warnings.ts). The listener is on for this one query
+      // only, so nothing the route itself runs is put on a version, and it is
+      // off again before the connection goes back to the pool.
+      const collector = warningCollector();
+      client.on("notice", collector.listener);
+      let execution: PgExecResult | PgExecResult[];
+      try {
+        execution = (await client.query(job.sqlContent)) as unknown as
+          | PgExecResult
+          | PgExecResult[];
+      } finally {
+        client.off("notice", collector.listener);
+      }
       const statements = Array.isArray(execution) ? execution.length : 1;
 
       // The script passed the COMMIT check, but if it still ended the run's
@@ -1495,6 +1731,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
           version: job.version,
           status: "rehearsed",
           statements,
+          ...collector.result(),
         });
         continue;
       }
@@ -1527,6 +1764,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
         version: job.version,
         status: "applied",
         statements,
+        ...collector.result(),
       });
     }
 
@@ -1544,6 +1782,19 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
     // with the transaction, and the two steps that would have outlived it — the
     // ledger INSERTs and the lineage advance — are simply never reached.
     if (dryRun) {
+      // Try the rollbacks while the migrations are still in place. A rollback
+      // that fails is a warning on its version, not a failed dry run.
+      await rehearseRollbacks(client, queue, outcomes, {
+        runSettings,
+        runTransactionId,
+        entry,
+        clientError,
+      });
+      if (clientError()) throw clientError();
+      throwIfStopped(entry);
+      const brokenRollback = outcomes.find((outcome) => outcome.rollbackCheck === "failed");
+      const uncheckedRollback = outcomes.find((outcome) => outcome.rollbackNote !== undefined);
+
       await client.query("ROLLBACK");
       transactionStarted = false;
       client.release(true);
@@ -1572,7 +1823,16 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
           `Dry run of ${describeRun(queue)} completed on schema "${schemaName}" — ` +
           `${totalStatements} statement${totalStatements === 1 ? " was" : "s were"} ` +
           `run and rolled back. Nothing was written. Sequence numbers the script ` +
-          `used are the one thing a rollback does not give back.`,
+          `used are the one thing a rollback does not give back.` +
+          (brokenRollback
+            ? ` The rollback of ${scriptLabel(brokenRollback.script_name, brokenRollback.version)} ` +
+              `failed in the rehearsal: ${brokenRollback.rollbackError ?? "no reason given"}. ` +
+              `Fix it before the real run. The real run saves the rollback, and it can't be changed afterwards.`
+            : "") +
+          (uncheckedRollback
+            ? ` The rollback of ${scriptLabel(uncheckedRollback.script_name, uncheckedRollback.version)} ` +
+              `was not checked. ${uncheckedRollback.rollbackNote}`
+            : ""),
       });
     }
 
@@ -1887,7 +2147,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
     // A run that hit one of its time limits, was stopped with the Stop
     // button, or had its session ended by the database is not a broken
     // script either, and "canceling statement due to user request" does not
-    // say which of those happened. See lib/run-limits.ts.
+    // say which of those happened. See lib/deploy/run-limits.ts.
     const stopped = runStopMessage([error, clientError()], run, {
       kind: "deploy",
       dryRun,
@@ -2017,7 +2277,7 @@ async function runApply(request: NextRequest, attempt: AttemptContext) {
  * The row goes to the METADATA database, on a different connection from the
  * target. That is what makes it survive: a ROLLBACK cannot reach across a
  * connection it does not own, and an attempt refused because the target could
- * not be opened still leaves a row. lib/deploy-attempts explains the four
+ * not be opened still leaves a row. lib/deploy/attempts explains the four
  * outcomes and why "failed" and "unknown" must not be collapsed together.
  *
  * Recording cannot change the answer. It happens after the response exists,

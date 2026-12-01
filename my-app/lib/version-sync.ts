@@ -8,16 +8,16 @@
 //
 // A replay only moves forward, the same as a deploy: the apply route refuses a
 // version at or below one already applied in its script group
-// (checkForwardOnly in lib/deploy-risk). So a missing version the Target is
+// (checkForwardOnly in lib/deploy/risk). So a missing version the Target is
 // already past is not "missing" in any way a replay can fix — diffLedgers
 // lists it apart, as `belowTarget`, and cutForwardOnly stops a run before the
 // first version the route would refuse. The screen then never offers a run the
 // server is certain to turn down.
 
 import { compareVersions, highestVersion } from "./script-status";
-import { timelineKey } from "./version-timeline";
-import { readApplyFailure, type ApplyFailure } from "./apply-failure";
-import { readArchivedVersions, type ArchivedVersion } from "./registry-report";
+import { timelineKey } from "@/lib/version-timeline";
+import { readApplyFailure, type ApplyFailure } from "@/lib/apply-failure";
+import { readArchivedVersions, type ArchivedVersion } from "@/lib/registry-report";
 
 /** One applied-script entry from a schema's script_patch ledger. */
 export type LedgerEntry = {
@@ -192,7 +192,7 @@ export type ForwardOnlyCut = {
  * not always version order: it may have applied v1.2.0 and then v1.1.0. The
  * apply route refuses a version at or below the highest one of its group that
  * is already applied, or at or below one earlier in the same run
- * (checkForwardOnly, lib/deploy-risk), and it refuses the whole run, not just
+ * (checkForwardOnly, lib/deploy/risk), and it refuses the whole run, not just
  * that version. So the run is cut here, before that entry, and the screen says
  * why rather than sending a run the route turns down.
  *
@@ -224,7 +224,7 @@ export function cutForwardOnly(entries: LedgerEntry[], targetEntries: LedgerEntr
 
 /**
  * How a replay's call to the apply route ended. A failure is read by
- * readApplyFailure (lib/apply-failure), the reading Deploy uses too.
+ * readApplyFailure (lib/deploy/apply-failure), the reading Deploy uses too.
  */
 export type ReplayOutcome =
   /**
