@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 
 /**
- * The app tour's words and rules (lib/tour.ts): when it is offered, what it
+ * The app tour's words and rules (lib/ui/tour.ts): when it is offered, what it
  * remembers, which stops each role sees, and the choices on the last card.
  *
  * What is NOT here: drawing the cards and moving between pages. That is
@@ -114,9 +114,9 @@ test("startTour sends the event AppTour listens for", () => {
 
 describe("the stops", () => {
   test("follow the work, with Catch up only in the trial", () => {
-    expect(ids(stops("trial", EDITOR))).toEqual(["home", "connect", "compare", "script", "ship", "sync", "watch", "ask", "help"]);
-    expect(ids(stops("new", ADMIN))).toEqual(["home", "connect", "compare", "script", "ship", "watch", "ask", "help"]);
-    expect(ids(stops("member", VIEWER))).toEqual(["home", "connect", "compare", "script", "ship", "watch", "ask", "help"]);
+    expect(ids(stops("trial", EDITOR))).toEqual(["home", "connect", "compare", "migrate", "script", "ship", "sync", "watch", "ask", "help"]);
+    expect(ids(stops("new", ADMIN))).toEqual(["home", "connect", "compare", "migrate", "script", "ship", "watch", "ask", "help"]);
+    expect(ids(stops("member", VIEWER))).toEqual(["home", "connect", "compare", "migrate", "script", "ship", "watch", "ask", "help"]);
   });
 
   test("say something true on an empty Dashboard and Drift page, like the trial's at first", () => {
@@ -131,7 +131,7 @@ describe("the stops", () => {
 
   test("leave out a page the role cannot open, but keep the top bar", () => {
     const list = stops("member", VIEWER, ["/studio", "/compare", "/drift"]);
-    expect(ids(list)).toEqual(["home", "compare", "watch", "help"]);
+    expect(ids(list)).toEqual(["home", "compare", "migrate", "watch", "help"]);
   });
 
   test("in the trial, name the demo's own schemas and say connections are locked", () => {

@@ -32,6 +32,7 @@ import {
   resetPageState,
   setCustomRole,
   setRoutes,
+  setSessionLoading,
   setUser,
 } from "./helpers/render-page";
 
@@ -259,8 +260,7 @@ describe("for a role that may not track, check or stop tracking", () => {
     setRoutes(baseRoutes([TRACKED]));
     render(<StudioPage />);
 
-    await openMore("shop");
-    const untrack = screen.getByRole("menuitem", { name: "Stop tracking shop" });
+    const untrack = await screen.findByRole("button", { name: "Stop tracking shop" });
     const track = screen.getByRole("button", { name: /Track a schema/ });
     const check = screen.getByRole("button", { name: /Check drift/ });
 
@@ -377,6 +377,48 @@ describe("the skyline", () => {
     expect(shop).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("link", { name: "Review drift on billing" })).toBeInTheDocument();
     expect(screen.getByText(/A taller one has more recorded versions/)).toBeInTheDocument();
+  });
+
+  it("names the connection when two tracked schemas share a name", async () => {
+    const staging = { ...TRACKED, id: 11, schemaName: "public", connectionName: "Staging" };
+    const production = { ...TRACKED, id: 12, schemaName: "public", connectionName: "Production" };
+    setRoutes(baseRoutes([staging, production, SECOND]));
+    render(<StudioPage />);
+
+    expect(
+      await screen.findByRole("button", {
+        name: "Staging · public, Not checked yet, 0 recorded versions",
+      })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "Production · public, Not checked yet, 0 recorded versions",
+      })
+    ).toBeInTheDocument();
+    // A name nobody else has stays as it is.
+    expect(screen.getByRole("button", { name: /^billing, / })).toBeInTheDocument();
+  });
+
+  it("keeps the checked schema's card, and the page, on screen after a check", async () => {
+    setRoutes([
+      ...baseRoutes([TRACKED, SECOND]),
+      { match: "/api/lineage/drift", method: "POST", body: { status: "in_sync" } },
+    ]);
+    render(<StudioPage />);
+
+    // billing is drifted, so it stands first. Check the other one.
+    fireEvent.click(await screen.findByRole("button", { name: /^shop, / }));
+    const release = holdNext("/api/lineage", "GET");
+    fireEvent.click(screen.getByRole("button", { name: /Check drift/ }));
+    await flushAsync();
+
+    // The list is being read again. The page is still there, not a loading block.
+    expect(screen.queryByRole("status", { name: "Loading the dashboard" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^shop, / })).toHaveAttribute("aria-pressed", "true");
+
+    release();
+    await flushAsync();
+    expect(screen.getByRole("button", { name: /^shop, / })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("shows the building you press, by mouse or by keyboard", async () => {
@@ -516,7 +558,7 @@ describe("the picked schema's card", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((line) => line.textContent)
-    ).toEqual(["Open", "Compare", "Stop tracking"]);
+    ).toEqual(["Open", "Compare"]);
     // The first line has the focus, so the arrow keys work straight away.
     expect(within(menu).getByRole("menuitem", { name: "Open" })).toHaveFocus();
 
@@ -526,6 +568,23 @@ describe("the picked schema's card", () => {
     fireEvent.keyDown(menu, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(more).toHaveFocus();
+  });
+
+  it("shows Stop tracking on its own row, and asks before it removes anything", async () => {
+    setRoutes(baseRoutes([TRACKED]));
+    render(<StudioPage />);
+
+    // In plain sight on the card, not tucked into the More menu.
+    const stop = await screen.findByRole("button", { name: "Stop tracking shop" });
+    expect(stop).toBeEnabled();
+    expect(stop).toHaveAccessibleDescription(
+      "Removes its snapshots and drift history. The database is not touched."
+    );
+    await openMore("shop");
+    expect(within(screen.getByRole("menu")).queryByRole("menuitem", { name: /Stop tracking/ })).toBeNull();
+
+    fireEvent.click(stop);
+    expect(await screen.findByRole("dialog", { name: "Stop tracking this schema?" })).toBeInTheDocument();
   });
 });
 
@@ -588,5 +647,83 @@ describe("the Getting started list", () => {
 
     expect(await screen.findByText("An Admin sets this up.")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Set up GitHub" })).toBeNull();
+  });
+});
+
+describe("Stop tracking on the picked schema's card (U3, U4, U5)", () => {
+  const stopRoute = (how: "ok" | "network down" = "ok") =>
+    how === "ok"
+      ? { match: /\/api\/lineage$/, method: "DELETE", body: { success: true } }
+      : { match: /\/api\/lineage$/, method: "DELETE", networkError: true as const };
+  const deletes = () => fetchCalls.filter((c) => c.method === "DELETE");
+  const confirm = async () =>
+    fireEvent.click(
+      within(await screen.findByRole("dialog", { name: "Stop tracking this schema?" })).getByRole("button", {
+        name: "Stop tracking",
+      })
+    );
+
+  it("is off, with no refusal shown, until the session has loaded", async () => {
+    setSessionLoading();
+    setRoutes(baseRoutes([TRACKED]));
+    render(<StudioPage />);
+
+    const stop = await screen.findByRole("button", { name: "Stop tracking shop" });
+    expect(stop).toBeDisabled();
+    expect(stop).not.toHaveAttribute("title");
+    expect(screen.queryByText(/Your role/)).not.toBeInTheDocument();
+  });
+
+  it("names the schema and its connection in the dialog", async () => {
+    setRoutes(baseRoutes([TRACKED]));
+    render(<StudioPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop tracking shop" }));
+    const dialog = await screen.findByRole("dialog", { name: "Stop tracking this schema?" });
+    expect(dialog).toHaveTextContent("shop on Legacy box and its captured snapshots");
+  });
+
+  it("shows progress, sends one DELETE, and takes the schema off at once", async () => {
+    setRoutes([stopRoute(), ...baseRoutes([TRACKED])]);
+    render(<StudioPage />);
+    const stop = await screen.findByRole("button", { name: "Stop tracking shop" });
+
+    const release = holdNext("/api/lineage", "DELETE");
+    fireEvent.click(stop);
+    await confirm();
+
+    const busy = await screen.findByRole("button", { name: "Stopping tracking of shop" });
+    expect(busy).toBeDisabled();
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toHaveTextContent("Stopping…");
+    fireEvent.click(busy);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(deletes()).toHaveLength(1);
+    expect(deletes()[0].body).toBe(JSON.stringify({ id: 7 }));
+
+    // The DELETE works. The read of the list after it is held back, and the
+    // schema is gone from the page before that read answers.
+    const releaseList = holdNext("/api/lineage", "GET");
+    release();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Stop(ping)? tracking/ })).not.toBeInTheDocument()
+    );
+    setRoutes([stopRoute(), ...baseRoutes([])]);
+    releaseList();
+    await flushAsync();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it("keeps the schema and says it is still tracked when the DELETE fails", async () => {
+    setRoutes([stopRoute("network down"), ...baseRoutes([TRACKED])]);
+    render(<StudioPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop tracking shop" }));
+    await confirm();
+
+    expect(
+      await screen.findByText("Network error while untracking the schema. It is still tracked.")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop tracking shop" })).toBeEnabled();
   });
 });

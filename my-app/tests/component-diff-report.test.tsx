@@ -14,8 +14,10 @@ import "@testing-library/jest-dom";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { DiffReport } from "@/components/studio/DiffReport";
+import { TABLE_INDEX_SHOWN } from "@/components/studio/TableIndex";
+import { compareSchemas } from "@/lib/compare";
 import type { CompareReport, ObjectDiff } from "@/lib/compare-types";
-import { schema } from "./helpers/snapshots";
+import { column, schema, table } from "./helpers/snapshots";
 
 /**
  * A report whose only content is the object diffs handed in.
@@ -181,8 +183,54 @@ describe("what the report promises about a drop", () => {
       "only in the live database, added since the baseline"
     );
     expect(
-      screen.getByText("Going back to the baseline would drop 1 thing")
+      screen.getByText("The live database gained 1 materialized view since the baseline")
     ).toBeInTheDocument();
+    // By name, so nobody has to hunt through the report for it.
+    expect(screen.getByText("materialized view sales_rollup")).toBeInTheDocument();
+  });
+
+  it("names the first five drops and counts the rest", () => {
+    const views = ["a", "b", "c", "d", "e", "f", "g"].map((name) => droppedView(`mv_${name}`, true));
+    render(<DiffReport report={report(views)} allowDataLoss={false} />);
+
+    expect(
+      screen.getByText(
+        "materialized view mv_a, materialized view mv_b, materialized view mv_c, " +
+          "materialized view mv_d, materialized view mv_e and 2 more"
+      )
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a possible rename", () => {
+  const candidate = {
+    kind: "table" as const,
+    leftName: "customers",
+    rightName: "clients",
+    score: 80,
+    accepted: false,
+    breakdown: {} as never,
+  };
+
+  it("says what the script does with the pair and where the RENAME is", () => {
+    render(
+      <DiffReport report={{ ...report([]), possibleTableMatches: [candidate] }} allowDataLoss={false} />
+    );
+    expect(
+      screen.getByText(
+        "The script adds customers as a new, empty table and holds back the drop of clients, " +
+          "so the rows stay in clients. If this is a rename, find the \"Possible rename\" note " +
+          "in the script and run its RENAME statement in place of that pair."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing about a script on a drift report, which has none", () => {
+    render(
+      <DiffReport report={{ ...report([]), possibleTableMatches: [candidate] }} sides="expected-live" />
+    );
+    expect(screen.getByText("Possible table rename")).toBeInTheDocument();
+    expect(screen.queryByText(/The script adds/)).not.toBeInTheDocument();
   });
 });
 
@@ -316,5 +364,253 @@ describe("what the signs mean", () => {
     expect(screen.getByRole("note")).toHaveTextContent(
       "+ is in the baseline but missing from the live database, − is live only, and ~ is in both but different."
     );
+  });
+});
+
+describe("the list of tables above the cards", () => {
+  // A tester comparing two schemas had to fold every open card by hand to see
+  // what else had changed. The list names every table that differs, folds or
+  // opens all the cards at once, and takes the reader to one card.
+  afterEach(cleanup);
+
+  const id = column("id", { typeDisplay: "integer", nullable: false });
+  const tables = (...names: string[]) => names.map((name) => table(name, [id]));
+
+  /** Source has `source`, target has `target`, and `orders` differs in both. */
+  function engine(source: string[], target: string[]): CompareReport {
+    const left = schema([...tables(...source), table("orders", [id, column("note", { typeDisplay: "text" })])]);
+    const right = schema([...tables(...target), table("orders", [id])]);
+    return compareSchemas(left, right);
+  }
+
+  const list = () => screen.getByRole("navigation", { name: /Tables with changes|Tables that differ/ });
+
+  it("names each added, changed and removed table on Compare", () => {
+    render(<DiffReport report={engine(["customers", "invoices"], ["legacy_log"])} allowDataLoss={false} />);
+    const nav = list();
+    expect(nav).toHaveTextContent("Tables with changes");
+    expect(within(within(nav).getByRole("list", { name: "Added" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["+customers", "+invoices"]);
+    expect(within(nav).getByRole("list", { name: "Changed" })).toHaveTextContent("orders");
+    expect(within(nav).getByRole("list", { name: "Removed" })).toHaveTextContent("legacy_log");
+  });
+
+  it("uses the Drift words on Drift", () => {
+    render(<DiffReport report={engine(["customers"], ["legacy_log"])} sides="expected-live" />);
+    const nav = list();
+    expect(nav).toHaveTextContent("Tables that differ");
+    expect(within(nav).getByRole("list", { name: "Missing" })).toHaveTextContent("customers");
+    expect(within(nav).getByRole("list", { name: "Live only" })).toHaveTextContent("legacy_log");
+  });
+
+  it("is left out when only one table differs, because there is nothing to find", () => {
+    render(<DiffReport report={engine([], [])} allowDataLoss={false} />);
+    expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
+  });
+
+  it("follows the count tile the reader picked", () => {
+    render(<DiffReport report={engine(["customers", "invoices"], ["legacy_log"])} allowDataLoss={false} only="add" />);
+    const nav = list();
+    expect(within(nav).getByRole("list", { name: "Added" })).toBeInTheDocument();
+    expect(within(nav).queryByRole("list", { name: "Removed" })).not.toBeInTheDocument();
+  });
+
+  it("folds and opens every card at once, and shows which way they are", () => {
+    const { container } = render(
+      <DiffReport report={engine(["customers", "invoices"], ["legacy_log"])} allowDataLoss={false} />
+    );
+    const cards = [...container.querySelectorAll<HTMLDetailsElement>("details.table-group")];
+    expect(cards.length).toBeGreaterThan(1);
+    expect(cards.every((card) => card.open)).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(cards.every((card) => !card.open)).toBe(true);
+    expect(screen.getByRole("group", { name: "Fold the table cards" })).toHaveAttribute("data-fold", "closed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(cards.every((card) => card.open)).toBe(true);
+    expect(screen.getByRole("group", { name: "Fold the table cards" })).toHaveAttribute("data-fold", "open");
+  });
+
+  it("tells a screen reader which of Expand all and Collapse all is on (U8)", () => {
+    const { container } = render(
+      <DiffReport report={engine(["customers", "invoices"], [])} allowDataLoss={false} />
+    );
+    const expand = screen.getByRole("button", { name: "Expand all" });
+    const collapse = screen.getByRole("button", { name: "Collapse all" });
+    expect(expand).toHaveAttribute("aria-pressed", "true");
+    expect(collapse).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(collapse);
+    expect(expand).toHaveAttribute("aria-pressed", "false");
+    expect(collapse).toHaveAttribute("aria-pressed", "true");
+
+    // One card opened by hand: neither is on.
+    const card = container.querySelector<HTMLDetailsElement>('[data-table-card="add:customers"]')!;
+    card.open = true;
+    fireEvent(card, new Event("toggle"));
+    expect(expand).toHaveAttribute("aria-pressed", "false");
+    expect(collapse).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("says the cards are mixed after one is folded by hand", () => {
+    const { container } = render(
+      <DiffReport report={engine(["customers", "invoices"], [])} allowDataLoss={false} />
+    );
+    const card = container.querySelector<HTMLDetailsElement>('[data-table-card="add:customers"]')!;
+    card.open = false;
+    fireEvent(card, new Event("toggle"));
+    const fold = screen.getByRole("group", { name: "Fold the table cards" });
+    expect(fold).toHaveAttribute("data-fold", "mixed");
+    expect(within(fold).getAllByRole("button").some((b) => b.classList.contains("is-on"))).toBe(false);
+  });
+
+  it("opens, flashes and focuses the card a chip names", () => {
+    const { container } = render(
+      <DiffReport report={engine(["customers", "invoices"], ["legacy_log"])} allowDataLoss={false} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    fireEvent.click(within(list()).getByRole("button", { name: "legacy_log" }));
+    const card = container.querySelector<HTMLDetailsElement>('[data-table-card="rem:legacy_log"]')!;
+    expect(card.open).toBe(true);
+    expect(card).toHaveClass("card-flash");
+    expect(card.querySelector(":scope > summary")).toHaveFocus();
+    expect(container.querySelector<HTMLDetailsElement>('[data-table-card="add:customers"]')!.open).toBe(false);
+  });
+
+  it("shows twelve tables to a group, and the rest behind +N more", () => {
+    const many = Array.from({ length: 15 }, (_, i) => `t${String(i + 1).padStart(2, "0")}`);
+    render(<DiffReport report={engine(many, [])} allowDataLoss={false} />);
+    const added = within(list()).getByRole("list", { name: "Added" });
+    expect(within(added).getAllByRole("listitem")).toHaveLength(TABLE_INDEX_SHOWN + 1);
+    const more = within(added).getByRole("button", { name: "+3 more" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(within(added).getAllByRole("listitem")).toHaveLength(16);
+    expect(within(added).getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+  });
+});
+
+describe("folding the cards, as Compare asks", () => {
+  afterEach(cleanup);
+
+  const id = column("id", { typeDisplay: "integer", nullable: false });
+  const cards = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLDetailsElement>("details[data-table-card]"));
+
+  it("starts every card shut when there is more than one", () => {
+    const left = schema([table("customers", [id]), table("orders", [id, column("note", { typeDisplay: "text" })])]);
+    const right = schema([table("orders", [id]), table("legacy_log", [id])]);
+    const { container } = render(
+      <DiffReport report={compareSchemas(left, right)} allowDataLoss={false} foldCards />
+    );
+    expect(cards(container)).toHaveLength(3);
+    expect(cards(container).every((card) => !card.open)).toBe(true);
+  });
+
+  it("leaves a lone card open, since folding it would only add a click", () => {
+    const left = schema([table("orders", [id, column("note", { typeDisplay: "text" })])]);
+    const right = schema([table("orders", [id])]);
+    const { container } = render(
+      <DiffReport report={compareSchemas(left, right)} allowDataLoss={false} foldCards />
+    );
+    expect(cards(container)).toHaveLength(1);
+    expect(cards(container)[0].open).toBe(true);
+  });
+
+  it("keeps the cards open without it, as Drift has them", () => {
+    const left = schema([table("customers", [id]), table("orders", [id])]);
+    const right = schema([table("legacy_log", [id]), table("orders", [id])]);
+    const { container } = render(
+      <DiffReport report={compareSchemas(left, right)} allowDataLoss={false} />
+    );
+    expect(cards(container).every((card) => card.open)).toBe(true);
+  });
+
+  it("does not flip a card the reader opened when a tile narrows the list", () => {
+    const left = schema([table("customers", [id]), table("orders", [id, column("note", { typeDisplay: "text" })])]);
+    const right = schema([table("orders", [id]), table("legacy_log", [id])]);
+    const report = compareSchemas(left, right);
+    const { container, rerender } = render(
+      <DiffReport report={report} allowDataLoss={false} foldCards />
+    );
+    const changed = container.querySelector<HTMLDetailsElement>('[data-table-card="chg:orders"]')!;
+    changed.open = true;
+    rerender(<DiffReport report={report} allowDataLoss={false} foldCards only="add" />);
+    // Two cards left (customers and orders), and orders still as the reader left it.
+    expect(container.querySelector<HTMLDetailsElement>('[data-table-card="chg:orders"]')!.open).toBe(true);
+  });
+});
+
+describe("a table matched as a rename", () => {
+  afterEach(cleanup);
+
+  const cols = [
+    column("id", { typeDisplay: "integer", nullable: false }),
+    column("invoice_id", { typeDisplay: "integer", nullable: false }),
+    column("amount", { typeDisplay: "numeric(10,2)" }),
+    column("description", { typeDisplay: "text" }),
+  ];
+  // The source calls it invoice_lines; the target still has invoice_line.
+  const renamed = () =>
+    compareSchemas(schema([table("invoice_lines", cols)]), schema([table("invoice_line", cols)]));
+  const card = (container: HTMLElement) =>
+    container.querySelector<HTMLDetailsElement>("details[data-table-card]")!;
+
+  it("is matched as a rename, so these tests read the right card", () => {
+    const report = renamed();
+    expect(report.matchedTables).toHaveLength(1);
+    expect(report.matchedTables[0].exact).toBe(false);
+  });
+
+  it("says on Compare that the script keeps the rows, and never strikes the old name", () => {
+    const { container } = render(<DiffReport report={renamed()} allowDataLoss={false} />);
+    const header = card(container).querySelector("summary")!;
+    expect(header).toHaveTextContent("invoice_line→invoice_lines");
+    expect(header).toHaveTextContent("Renamed · rows kept");
+    // A struck name read as a drop.
+    expect(header.querySelector("s")).toBeNull();
+    // The script grades RENAME TO breaking, so the pill has to agree.
+    expect(header).toHaveTextContent("breaking");
+    expect(header).not.toHaveTextContent("additive");
+
+    const note = within(card(container)).getByRole("note");
+    expect(note).toHaveTextContent("Same table, new name");
+    expect(note).toHaveTextContent(
+      "The script renames invoice_line to invoice_lines with ALTER TABLE … RENAME TO, so its rows stay and nothing is dropped.",
+    );
+    expect(note).toHaveTextContent("Code that still uses invoice_line needs the new name.");
+  });
+
+  it("says the same with the drops switched on, since a rename is never a drop", () => {
+    const { container } = render(<DiffReport report={renamed()} allowDataLoss />);
+    expect(within(card(container)).getByRole("note")).toHaveTextContent("so its rows stay and nothing is dropped");
+  });
+
+  it("says on Drift what the live database has, and claims no script", () => {
+    const report = compareSchemas(
+      schema([table("invoice_line", cols)]),
+      schema([table("invoice_lines", cols)]),
+    );
+    const { container } = render(<DiffReport report={report} sides="expected-live" />);
+    const header = card(container).querySelector("summary")!;
+    expect(header).toHaveTextContent("invoice_line→invoice_lines");
+    expect(header).toHaveTextContent("Renamed · same table");
+    const note = within(card(container)).getByRole("note");
+    expect(note).toHaveTextContent("The live database has invoice_line as invoice_lines.");
+    expect(note).not.toHaveTextContent("script");
+  });
+
+  it("does not show the note on a table that kept its name", () => {
+    const { container } = render(
+      <DiffReport
+        report={compareSchemas(
+          schema([table("orders", [...cols, column("note", { typeDisplay: "text" })])]),
+          schema([table("orders", cols)]),
+        )}
+        allowDataLoss={false}
+      />,
+    );
+    expect(within(card(container)).queryByRole("note")).toBeNull();
+    expect(card(container).querySelector("summary")).not.toHaveTextContent("Renamed");
   });
 });

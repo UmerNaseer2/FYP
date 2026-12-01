@@ -1,10 +1,9 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Card, EmptyState, Skeleton } from "@/components/ui";
-import { displayVersion } from "@/lib/version-timeline";
+import { Card, ConfirmDialog, EmptyState, Skeleton } from "@/components/ui";
 import {
   AlertCircleIcon,
   CheckIcon,
@@ -27,6 +26,8 @@ import { statusLook } from "@/lib/status-look";
 import { describeCadence } from "@/lib/drift-schedule";
 import { utcStamp } from "@/lib/format-date";
 import { useOrgHref } from "@/hooks/useOrg";
+import { useUser } from "@/hooks/useUser";
+import { refusalMessage } from "@/lib/permissions";
 // Types only. `import type` is erased at compile time, so importing the shape
 // of a row does not pull the database module into the client bundle.
 import type {
@@ -214,6 +215,8 @@ function useTrackedSchemas(): {
   failed: boolean;
   /** Read the list again, keeping the one on screen until the new one lands. */
   reload: () => void;
+  /** Take one schema off the list now, without waiting for the next read. */
+  remove: (id: number) => void;
 } {
   const [tracked, setTracked] = useState<TrackedSchemaListItem[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -249,11 +252,17 @@ function useTrackedSchemas(): {
   }, [reads]);
 
   const reload = useCallback(() => setReads((count) => count + 1), []);
-  return { tracked, failed, reload };
+  const remove = useCallback(
+    (id: number) => setTracked((list) => (list ? list.filter((item) => item.id !== id) : list)),
+    []
+  );
+  return { tracked, failed, reload, remove };
 }
 
 function DetailContent({ schema }: { schema: string | undefined }) {
-  const { tracked, failed, reload } = useTrackedSchemas();
+  const { tracked, failed, reload, remove } = useTrackedSchemas();
+  const router = useRouter();
+  const orgPath = useOrgHref();
   // The schema on screen when the list was last read again. With no schema in
   // the URL the page shows the one with the worst drift, and right after that
   // one is fixed it no longer is, so the page would jump to another schema.
@@ -276,6 +285,17 @@ function DetailContent({ schema }: { schema: string | undefined }) {
     reload();
   };
 
+  // The schema on screen is no longer tracked: take it off the list at once,
+  // so it is never shown as tracked after the server removed it, then read the
+  // list again and let the worst drift left take its place. A ?schema= naming
+  // the removed one would only fall back the same way, so the address drops it.
+  const untracked = () => {
+    setKept(null);
+    remove(selected.id);
+    reload();
+    if (schema) router.replace(orgPath("/drift?tab=detail"));
+  };
+
   return (
     <div className="dr-grid">
       <WatchList tracked={byPriority} selectedId={selected.id} />
@@ -284,10 +304,12 @@ function DetailContent({ schema }: { schema: string | undefined }) {
       <DetailTab
         key={selected.id}
         selectedId={selected.id}
+        schemaName={selected.schemaName}
         connectionId={selected.connectionId}
         connectionName={selected.connectionName}
         onWebsite={selected.connectionOnWebsite === true}
         onListChanged={listChanged}
+        onUntracked={untracked}
       />
     </div>
   );
@@ -473,12 +495,16 @@ function WatchList({
 
 function DetailTab({
   selectedId,
+  schemaName,
   connectionId,
   connectionName,
   onWebsite,
   onListChanged,
+  onUntracked,
 }: {
   selectedId: number;
+  /** The schema's name from the tracked list, for when the live read gives none. */
+  schemaName: string;
   /** The schema's connection, so a failed read can say which one and link to it. */
   connectionId: number;
   connectionName: string | null;
@@ -486,6 +512,8 @@ function DetailTab({
   onWebsite: boolean;
   /** A fix changed this schema's drift status, which the watch list shows too. */
   onListChanged: () => void;
+  /** The schema was removed from tracking, so the page picks another. */
+  onUntracked: () => void;
 }) {
   const orgPath = useOrgHref();
   const [view, setView] = useState<DriftDetailAnswer | null>(null);
@@ -556,13 +584,21 @@ function DetailTab({
           connectionId={connectionId}
           onRetry={() => void load()}
         />
+        {/* A schema whose drift cannot be read is the one a person most wants
+            to stop tracking, so the way to do it is here too. */}
+        <StopTracking
+          trackedSchemaId={selectedId}
+          schemaName={schemaName}
+          connectionName={connectionName}
+          onUntracked={onUntracked}
+        />
       </div>
     );
   }
 
   if (!view) {
     return (
-      <Card className="dr-empty">
+      <Card className="dr-empty dr-empty--stop">
         <EmptyState
           tone="break"
           icon={<AlertCircleIcon size={22} />}
@@ -574,6 +610,14 @@ function DetailTab({
             </button>
           }
         />
+        <div className="dr-empty__stop">
+          <StopTracking
+            trackedSchemaId={selectedId}
+            schemaName={schemaName}
+            connectionName={connectionName}
+            onUntracked={onUntracked}
+          />
+        </div>
       </Card>
     );
   }
@@ -672,6 +716,13 @@ function DetailTab({
           // What this page is showing, so a re-baseline accepts these differences
           // and not whatever the live database holds by the time of the click.
           shownFingerprint={view.fingerprint ?? null}
+          // The newest record is an acknowledgement of these same differences.
+          acknowledged={
+            view.state === "drifted" &&
+            !!view.lastRecorded?.acknowledgedAt &&
+            !!view.fingerprint &&
+            view.lastRecorded.fingerprint === view.fingerprint
+          }
           onDone={() => {
             void load();
             onListChanged();
@@ -698,8 +749,10 @@ function DetailTab({
           <div>
             <div className="dr-kicker">Agreed and live</div>
             <h3 className="dr-h3">
+              {/* The number counts saved snapshots, so it never gets a "v":
+                  beside the script versions on Deploy it read as one. */}
               {view.expected.version
-                ? `Lineage ${displayVersion(view.expected.version, true)} vs the live database`
+                ? `Snapshot ${view.expected.version.trim()} vs the live database`
                 : "Expected snapshot vs the live database"}
             </h3>
           </div>
@@ -773,7 +826,141 @@ function DetailTab({
           </ol>
         </section>
       )}
+
+      <StopTracking
+        trackedSchemaId={selectedId}
+        schemaName={view.schemaName}
+        connectionName={connectionName}
+        onUntracked={onUntracked}
+      />
     </div>
+  );
+}
+
+/**
+ * Stop tracking: the last thing on the case, on its own quiet row under a
+ * hairline. Easy to find, hard to press by mistake, and it asks first. A role
+ * that may not use it sees it switched off with the reason beside it. The same
+ * check, words and route as on the dashboard.
+ *
+ * The same row sits under a failed read and under "not found", because a
+ * schema that cannot be read is the one a person most wants to remove.
+ */
+function StopTracking({
+  trackedSchemaId,
+  schemaName,
+  connectionName,
+  onUntracked,
+}: {
+  trackedSchemaId: number;
+  schemaName: string;
+  connectionName: string | null;
+  /** The server removed it, so the page takes it off the list. */
+  onUntracked: () => void;
+}) {
+  const { roleLabel, loading: sessionLoading, can } = useUser();
+  // Until the session has answered nobody knows what this role may do, so the
+  // button waits switched off. It shows no refusal then: there is none yet,
+  // and one that flashed past for an admin would be wrong.
+  const stopRefusal =
+    sessionLoading || can("drift:delete") ? null : refusalMessage(roleLabel, "drift:delete");
+  const [askStop, setAskStop] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
+  // True from the confirm until the server answers. The ref is the real lock:
+  // it is set at once, so a second confirm in the same moment sends nothing.
+  const [stopping, setStopping] = useState(false);
+  const sending = useRef(false);
+
+  // The dialog closes itself on confirm, so progress shows on the button and
+  // a failure lands on the card.
+  async function confirmStop() {
+    setAskStop(false);
+    if (sessionLoading || stopRefusal !== null || sending.current) return;
+    sending.current = true;
+    setStopping(true);
+    setStopError(null);
+    try {
+      const res = await apiFetch("/api/lineage", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: trackedSchemaId }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setStopError(data?.error ?? "Could not stop tracking this schema. It is still tracked.");
+        sending.current = false;
+        setStopping(false);
+        return;
+      }
+      // Stays busy: the page takes this schema off the list, and this row
+      // goes with it.
+      onUntracked();
+    } catch {
+      setStopError("Network error while untracking the schema. It is still tracked.");
+      sending.current = false;
+      setStopping(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="dr-stop">
+        <button
+          type="button"
+          className="dr-stop__btn"
+          onClick={() => {
+            setStopError(null);
+            setAskStop(true);
+          }}
+          disabled={sessionLoading || stopRefusal !== null || stopping}
+          aria-busy={stopping}
+          title={stopRefusal ?? undefined}
+          aria-label={
+            stopping
+              ? `Stopping tracking of ${schemaName}${connectionName ? ` on ${connectionName}` : ""}`
+              : `Stop tracking ${schemaName}${connectionName ? ` on ${connectionName}` : ""}`
+          }
+          aria-describedby="dr-stop-note"
+        >
+          {stopping ? (
+            <span className="spin dr-stop__spin" aria-hidden="true" />
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7c2.1 0 3.9.7 5.4 1.7M22 12s-3.5 7-10 7c-2.1 0-3.9-.7-5.4-1.7" />
+              <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+              <path d="m3 3 18 18" />
+            </svg>
+          )}
+          {stopping ? "Stopping…" : "Stop tracking"}
+        </button>
+        <span className="dr-stop__note" id="dr-stop-note">
+          {stopRefusal ?? "Removes its snapshots and drift history. The database is not touched."}
+        </span>
+        {stopError && (
+          <p className="dr-stop__error" role="alert">
+            <AlertCircleIcon size={14} />
+            {stopError}
+          </p>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={askStop}
+        onClose={() => setAskStop(false)}
+        onConfirm={() => void confirmStop()}
+        destructive
+        title="Stop tracking this schema?"
+        description={
+          <>
+            <span className="mono">{schemaName}</span>
+            {connectionName ? ` on ${connectionName}` : ""}{" "}
+            and its captured snapshots, lineage, and drift history will be removed. This can&apos;t
+            be undone.
+          </>
+        }
+        confirmLabel="Stop tracking"
+      />
+    </>
   );
 }
 
@@ -789,7 +976,9 @@ function caseHead(view: DriftDetailAnswer): {
   title: React.ReactNode;
   lead: string;
 } {
-  const version = view.expected.version ? displayVersion(view.expected.version, true) : null;
+  // The snapshot's number, never with a "v": it counts saved snapshots and
+  // is not a script version.
+  const version = view.expected.version?.trim() ? `snapshot ${view.expected.version.trim()}` : null;
 
   if (view.state === "drifted") {
     const t = view.report ? tallyDelta(view.report) : null;

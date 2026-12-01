@@ -1,7 +1,7 @@
 {
   "name": "schema-studio",
   "productName": "Schema Studio",
-  "version": "2.0.0",
+  "version": "2.1.1",
   "description": "Schema Studio for Ubuntu: compare, version and deploy database schemas on your own computer.",
   "homepage": "https://github.com/UmerNaseer2/FYP",
   "license": "UNLICENSED",

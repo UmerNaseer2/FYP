@@ -44,7 +44,7 @@
  */
 
 import "@testing-library/jest-dom";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { MigrationWorkbench } from "@/components/studio/MigrationWorkbench";
 import {
@@ -990,6 +990,20 @@ describe("pushing the same migration again", () => {
     await screen.findByText(/pushed to shop\/public\/add_due_date on GitHub/);
   }
 
+  it("shows the saved version, not a next one nobody can push", async () => {
+    await pushOnce(true);
+
+    await waitFor(() => expect(pushButton()).toBeDisabled());
+    expect(screen.getByText("Saved version")).toBeInTheDocument();
+    expect(screen.queryByText("Next version")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("v1.1.0 is saved in GitHub. Deploy it next. Edit the migration to make a new version.")
+    ).toBeInTheDocument();
+    expect(pushButton()).toHaveTextContent("Push to GitHub");
+    expect(screen.queryByText(/Will become/)).not.toBeInTheDocument();
+    expect(screen.queryByText("What this will do")).not.toBeInTheDocument();
+  });
+
   it("refuses, rather than publishing a copy as the next number", async () => {
     await pushOnce(true);
 
@@ -1160,7 +1174,7 @@ describe("what the editor reports about the script", () => {
     await versionReady();
 
     const line = screen.getByText(/statements/).closest("span");
-    expect(line).toHaveTextContent("2 lines · 4 statements (2 notes, nothing to run) (1 held back, commented out) · SQL");
+    expect(line).toHaveTextContent("2 lines · 4 statements (2 notes with nothing to run, 1 held back and commented out) · SQL");
   });
 
   it("marks the script as edited only once it differs", async () => {
@@ -1185,5 +1199,31 @@ describe("what the editor reports about the script", () => {
     // The Rollback tab has its own list; the migration's notes do not describe it.
     fireEvent.click(screen.getByRole("tab", { name: "Rollback" }));
     expect(screen.queryByText("Notes on this migration (1)")).not.toBeInTheDocument();
+  });
+});
+
+describe("when the browser will not copy the script (C6, C7)", () => {
+  // jsdom has no navigator.clipboard and no document.execCommand, which is
+  // what a browser that refuses both ways of copying looks like from here.
+  const BLOCKED_TITLE = "The browser blocked the copy. Select the script and copy it yourself.";
+
+  it("says Copy blocked on the side panel's button", async () => {
+    show();
+    const copy = screen.getByRole("button", { name: "Copy" });
+    fireEvent.click(copy);
+
+    await waitFor(() => expect(copy).toHaveTextContent(/^Copy blocked$/));
+    expect(copy).toHaveAttribute("title", BLOCKED_TITLE);
+  });
+
+  it("says Copy blocked in the full screen view too, where it once said nothing", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Open the script" }));
+    const dialog = await screen.findByRole("dialog");
+    const copy = within(dialog).getByRole("button", { name: "Copy" });
+    fireEvent.click(copy);
+
+    await waitFor(() => expect(copy).toHaveTextContent(/^Copy blocked$/));
+    expect(copy).toHaveAttribute("title", BLOCKED_TITLE);
   });
 });

@@ -10,6 +10,7 @@ import {
   describeRowSecurity,
   droppedColumnSeverity,
   objectDiffSeverity,
+  renamedTableSeverity,
 } from "@/lib/compare";
 import type {
   ColumnChange,
@@ -22,9 +23,11 @@ import type {
   TableMatch,
   TableSnapshot,
 } from "@/lib/compare-types";
-import { CheckIcon } from "@/components/ui/icons";
+import { CheckIcon, PencilIcon } from "@/components/ui/icons";
 import { ChangeLevelPill } from "@/components/studio/ChangeLevelPill";
 import { HelpHint } from "@/components/ui/HelpHint";
+import { TableIndex, type TableIndexGroup } from "@/components/studio/TableIndex";
+import { countOf } from "@/lib/plural";
 
 // ---------------------------------------------------------------------------
 // DiffReport: the reusable diff canvas.
@@ -40,12 +43,13 @@ import { HelpHint } from "@/components/ui/HelpHint";
 // No "use client" of its own, but it is NOT a server component: the compare
 // page is a client component, so this is compiled into the browser bundle along
 // with it. That is fine and is the reason it may only import pure modules,
-// lib/compare grades changes and opens no connection. It also means every group
+// lib/compare/diff grades changes and opens no connection. It also means every group
 // here collapses through a native <details>, with no state and no effects, so
 // nothing about being in the bundle costs anything to hydrate. The one thing
 // here with state is the small "?" note (HelpHint), which holds the
 // explanations that used to be grey paragraphs; the rest of what the report
-// means is in the page's help (lib/help).
+// means is in the page's help (lib/help). The list of tables above the cards
+// (TableIndex) is the other: it opens, folds and jumps to the cards.
 // ---------------------------------------------------------------------------
 
 type DiffKind = "add" | "rem" | "chg";
@@ -60,7 +64,7 @@ type DiffKind = "add" | "rem" | "chg";
  *   "armed": a script is rendered and its DROP statements will run.
  *
  * These map 1:1 onto generateMigration()'s allowDataLoss option, see
- * lib/generate-sql.ts, which is the only thing that actually emits SQL.
+ * lib/sql/generate/, which is the only thing that actually emits SQL.
  */
 export type DropMode = "none" | "safe" | "armed";
 
@@ -183,7 +187,7 @@ function columnBody(col: ColumnSnapshot) {
 
 // This file used to carry a changeKindOf() that re-derived each change's
 // severity by string-matching the compare engine's prose. It is gone: a
-// ColumnChange now arrives already graded by lib/compare.ts, which is also
+// ColumnChange now arrives already graded by lib/compare/diff.ts, which is also
 // where the migration generator gets its grades from. Rewording a message can
 // no longer mis-colour the report, and the four changes that had no matching
 // branch at all, default, generated, unique and foreign-key participation,
@@ -560,7 +564,7 @@ function matchBreakdown(match: TableMatch): Breakdown {
   // One test, not two. A column can be renamed AND have its type or nullability
   // changed; it is still one column and one card row, and counting it in a
   // "changed" list and a "renamed" list made the chips read ~2 for it. This is
-  // the same test compare-summary.ts uses for the Columns row of the matrix, so
+  // the same test lib/compare/summary.ts uses for the Columns row of the matrix, so
   // the chips and the matrix now agree by construction.
   const changedCols = match.columnMatches.filter(
     (c) => c.changes.length > 0 || !c.exact,
@@ -620,7 +624,7 @@ function grantsOfNewTables(report: CompareReport): Map<string, ObjectDiff[]> {
 /**
  * Worst-case severity for a matched table, used for its header pill.
  *
- * Every clause below defers to a grader in lib/compare.ts. None of them decides
+ * Every clause below defers to a grader in lib/compare/diff.ts. None of them decides
  * anything here, because the pill and the script have to agree about the same
  * table and there is only one way to guarantee that.
  */
@@ -646,7 +650,11 @@ function matchLevel(match: TableMatch): "breaking" | "additive" {
   const breakingObject = match.objectDiffs.some(
     (d) => objectDiffSeverity(d) === "breaking",
   );
-  return breakingColumn ||
+  // The script's RENAME TO is breaking, so a table whose only change was its
+  // name wore "additive" above a statement graded breaking.
+  const renameGrade = match.exact ? "safe" : renamedTableSeverity();
+  return renameGrade === "breaking" ||
+    breakingColumn ||
     breakingNewCol ||
     droppedColumnGrade === "breaking" ||
     breakingConstraint ||
@@ -665,6 +673,19 @@ function matchLevel(match: TableMatch): "breaking" | "additive" {
  */
 function DeltaChips({ adds, chgs, rems, sides }: Tally & { sides: ReportSides }) {
   const drift = sides === "expected-live";
+  // On /drift the signs count the work of going back to the baseline, so a
+  // column the live database gained showed as "− 1" beside "+ 0" and "~ 0",
+  // which read backwards. There the chips say it in words, and only the
+  // counts that are not zero.
+  if (drift && adds + chgs + rems > 0) {
+    return (
+      <span className="flex items-center gap-1.5">
+        {rems > 0 && <span className="delta delta-rem">{`− ${rems} only in live`}</span>}
+        {adds > 0 && <span className="delta delta-add">{`+ ${adds} missing from live`}</span>}
+        {chgs > 0 && <span className="delta delta-chg">{`~ ${chgs} altered`}</span>}
+      </span>
+    );
+  }
   return (
     <span className="flex items-center gap-1.5">
       <span
@@ -738,7 +759,10 @@ function NewTableCard({
   table,
   grants,
   sides,
+  open = true,
 }: {
+  /** Whether the card starts open. See foldCards on DiffReport. */
+  open?: boolean;
   table: TableSnapshot;
   /** Owner and grants entries for this table and its id sequences, see grantsOfNewTables. */
   grants: ObjectDiff[];
@@ -778,7 +802,7 @@ function NewTableCard({
     policies.length;
 
   return (
-    <details className="table-group" open data-table-card={`add:${table.name}`}>
+    <details className="table-group" open={open} data-table-card={`add:${table.name}`}>
       <summary className="tg-header">
         <ChevronDown />
         <span className="name">{table.name}</span>
@@ -959,7 +983,10 @@ function ExtraTableCard({
   table,
   dropMode,
   sides,
+  open = true,
 }: {
+  /** Whether the card starts open. See foldCards on DiffReport. */
+  open?: boolean;
   table: TableSnapshot;
   dropMode: DropMode;
   sides: ReportSides;
@@ -968,8 +995,9 @@ function ExtraTableCard({
   return (
     // Open by default, like every other card in this file: this is the only one
     // whose sync deletes rows, so hiding its explanation behind a click inverts
-    // the page's risk ordering.
-    <details className="table-group" open data-table-card={`rem:${table.name}`}>
+    // the page's risk ordering. Folded only with the rest on /compare, where the
+    // red banner above the cards already counts what the script would delete.
+    <details className="table-group" open={open} data-table-card={`rem:${table.name}`}>
       <summary className="tg-header">
         <ChevronDown />
         <span className="name">{table.name}</span>
@@ -1057,7 +1085,10 @@ function ChangedTableCard({
   match,
   dropMode,
   sides,
+  open = true,
 }: {
+  /** Whether the card starts open. See foldCards on DiffReport. */
+  open?: boolean;
   match: TableMatch;
   dropMode: DropMode;
   sides: ReportSides;
@@ -1073,28 +1104,41 @@ function ChangedTableCard({
   );
   const renamedColumns = match.columnMatches.filter((c) => !c.exact);
   const constraintDiffs = match.constraintDiffs;
+  const drift = sides === "expected-live";
+  // A name reads old → new in the direction this page reads (see ReportSides).
+  const [oldName, newName] = drift
+    ? [match.left.name, match.right.name]
+    : [match.right.name, match.left.name];
 
   return (
-    <details className="table-group" open data-table-card={`chg:${match.left.name}`}>
+    <details className="table-group" open={open} data-table-card={`chg:${match.left.name}`}>
       <summary className="tg-header">
         <ChevronDown />
         <span className="name">
           {match.exact ? (
             match.left.name
-          ) : sides === "expected-live" ? (
-            <>
-              <s>{match.left.name}</s> → {match.right.name}
-            </>
           ) : (
+            // The old name is muted, never struck: a strike read as a drop
+            // ("is it trying to drop or rename my table?") while the script
+            // renames the table and keeps every row.
             <>
-              <s>{match.right.name}</s> → {match.left.name}
+              <span className="rename-old">{oldName}</span>
+              <span className="rename-arrow">→</span>
+              {newName}
             </>
           )}
         </span>
         {!match.exact && (
-          <span className="pill pill-drift">
-            <span className="dot" />
-            renamed · {match.score}%
+          <span
+            className="pill pill-drift rename-pill"
+            title={
+              drift
+                ? "The live database has this table under a new name"
+                : "This table is renamed, not dropped, so its rows stay"
+            }
+          >
+            <PencilIcon size={11} strokeWidth={2.4} aria-hidden="true" />
+            {drift ? "Renamed · same table" : "Renamed · rows kept"}
           </span>
         )}
         <div className="ml-auto flex items-center gap-2">
@@ -1102,6 +1146,16 @@ function ChangedTableCard({
           <LevelPill level={level} />
         </div>
       </summary>
+
+      {!match.exact && (
+        <TableRenameNote
+          oldName={oldName}
+          newName={newName}
+          score={match.score}
+          sides={sides}
+          dropMode={dropMode}
+        />
+      )}
 
       {/* Columns */}
       {(match.columnsOnlyInA.length > 0 ||
@@ -1155,6 +1209,7 @@ function ChangedTableCard({
               key={`${cand.leftName}-${cand.rightName}`}
               candidate={cand}
               sides={sides}
+              dropMode={dropMode}
             />
           ))}
         </div>
@@ -1163,19 +1218,23 @@ function ChangedTableCard({
       {/* Confirmed column renames (already accepted by the matcher) */}
       {renamedColumns.length > 0 && (
         <div className="obj-group">
-          <ObjHeader label="Renamed columns" />
+          <ObjHeader
+            label="Renamed columns"
+            note={
+              drift
+                ? "The live database has these under new names."
+                : dropMode === "none"
+                  ? "A sync renames these, so their values stay."
+                  : "The script renames these, so their values stay."
+            }
+          />
           {renamedColumns.map((cm) => (
             <DiffLine key={`r-${cm.right.name}`} kind="chg" tag="rename">
-              {sides === "expected-live" ? (
-                <>
-                  <s>{cm.left.name}</s> → <b>{cm.right.name}</b>
-                </>
-              ) : (
-                <>
-                  <s>{cm.right.name}</s> → <b>{cm.left.name}</b>
-                </>
-              )}{" "}
-              <span className="muted">· {columnMatchPercent(cm.score)}% match, verify</span>
+              {/* Muted, not struck, for the same reason as the table name. */}
+              <span className="rename-old">{drift ? cm.left.name : cm.right.name}</span>
+              {" → "}
+              <b>{drift ? cm.right.name : cm.left.name}</b>{" "}
+              <span className="muted">· {columnMatchPercent(cm.score)}% alike</span>
               {cm.changes.length > 0 && (
                 <span className="muted">
                   {" "}
@@ -1252,7 +1311,10 @@ function SchemaObjectsCard({
   diffs,
   sides,
   dropMode,
+  open = true,
 }: {
+  /** Whether the card starts open. See foldCards on DiffReport. */
+  open?: boolean;
   diffs: ObjectDiff[];
   sides: ReportSides;
   dropMode: DropMode;
@@ -1273,7 +1335,7 @@ function SchemaObjectsCard({
   const breaking = diffs.some((d) => objectDiffSeverity(d) === "breaking");
 
   return (
-    <details className="table-group" open>
+    <details className="table-group" open={open}>
       <summary className="tg-header">
         <ChevronDown />
         <span className="name">Schema objects</span>
@@ -1314,17 +1376,90 @@ function SchemaObjectsCard({
   );
 }
 
+/** How many dropped things the banner names before it says "and N more". */
+const DROPPED_NAMES_SHOWN = 5;
+
+/** "a", "a and b", "a, b and c". */
+function joinWithAnd(words: string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+}
+
+/** The first `cap` names, then "and N more" for the rest. */
+function listWithCap(names: string[], cap: number): string {
+  if (names.length <= cap) return joinWithAnd(names);
+  return `${names.slice(0, cap).join(", ")} and ${names.length - cap} more`;
+}
+
+/**
+ * What an accepted table rename does, at the top of its card.
+ *
+ * The header used to say only "renamed · 87%", so a reader could not tell a
+ * rename from a drop, or what the 87% measured. This says what runs, what
+ * happens to the rows and why the two were paired. On /drift nothing runs, so
+ * it says what the live database has instead.
+ */
+function TableRenameNote({
+  oldName,
+  newName,
+  score,
+  sides,
+  dropMode,
+}: {
+  oldName: string;
+  newName: string;
+  score: number;
+  sides: ReportSides;
+  dropMode: DropMode;
+}) {
+  const why = (
+    <>
+      the names nearly match and the two tables are {score}% alike in name,
+      columns and keys
+    </>
+  );
+  return (
+    <div className="rename-note" role="note">
+      <span className="rename-note__icon" aria-hidden="true">
+        <PencilIcon size={14} strokeWidth={2.4} />
+      </span>
+      <div className="min-w-0">
+        <div className="rename-note__title">Same table, new name</div>
+        <p className="rename-note__text">
+          {sides === "expected-live" ? (
+            <>
+              The live database has <code>{oldName}</code> as <code>{newName}</code>.
+              It reads as one table renamed, not a new table and a dropped one:{" "}
+              {why}.
+            </>
+          ) : (
+            <>
+              {dropMode === "none" ? "A sync renames" : "The script renames"}{" "}
+              <code>{oldName}</code> to <code>{newName}</code> with{" "}
+              <code>ALTER TABLE … RENAME TO</code>, so its rows stay and nothing is
+              dropped. They were paired because {why}. Code that still uses{" "}
+              <code>{oldName}</code> needs the new name.
+            </>
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
 /** Dashed "possible rename" suggestion with similarity score. */
 function RenameChip({
   candidate,
   sides,
+  dropMode,
 }: {
   candidate: MatchCandidate;
   sides: ReportSides;
+  dropMode: DropMode;
 }) {
   // The struck-through name is the one that already exists on the side being
-  // read as "before", exactly like the confirmed-rename line in
-  // ChangedTableCard. This chip used to print source → target while that line
+  // read as "before", the same way round as the confirmed-rename line in
+  // ChangedTableCard (which mutes it instead, since that rename keeps it). This chip used to print source → target while that line
   // printed target → source, so the same card offered two renames pointing
   // opposite ways.
   const [before, after] =
@@ -1334,6 +1469,19 @@ function RenameChip({
   // A table score is already out of 100; a column one is out of 60.
   const percent =
     candidate.kind === "column" ? columnMatchPercent(candidate.score) : candidate.score;
+  // What to do about it. The chip used to stop at "verify", which left the
+  // reader to work out that the script treats the pair as an add and a drop,
+  // and that the ready RENAME is in a note inside the script. Said only where
+  // there is a script: a drift report and a saved report have none.
+  const kept = candidate.kind === "column" ? "values" : "rows";
+  const guidance =
+    sides === "expected-live" || dropMode === "none"
+      ? null
+      : `The script adds ${after} as a new, empty ${candidate.kind} and ${
+          dropMode === "armed"
+            ? `drops ${before}, so the ${kept} are lost`
+            : `holds back the drop of ${before}, so the ${kept} stay in ${before}`
+        }. If this is a rename, find the "Possible rename" note in the script and run its RENAME statement in place of that pair.`;
   return (
     <div className="rename">
       <svg
@@ -1358,6 +1506,7 @@ function RenameChip({
           <s>{before}</s> → <b style={{ color: "var(--text)" }}>{after}</b>{" "}
           · {percent}% similarity, verify before treating as a rename
         </div>
+        {guidance && <div className="what mt-0.5">{guidance}</div>}
       </div>
     </div>
   );
@@ -1379,6 +1528,7 @@ export function DiffReport({
   allowDataLoss,
   sides = "source-target",
   only = null,
+  foldCards = false,
 }: {
   report: CompareReport;
   /**
@@ -1394,6 +1544,13 @@ export function DiffReport({
   sides?: ReportSides;
   /** Show one kind of change only. Null (the default) shows everything. */
   only?: DiffFilter | null;
+  /**
+   * Start every card closed when there is more than one, so a long result
+   * reads as a list of headings first. /compare passes it; the index above
+   * the cards (and a jump from the map) still opens any one of them. A lone
+   * card stays open, since folding it would only add a click.
+   */
+  foldCards?: boolean;
 }) {
   const dropMode = dropModeFrom(allowDataLoss);
   const everyChangedTable = report.matchedTables.filter((m) => m.hasChanges);
@@ -1420,6 +1577,26 @@ export function DiffReport({
   // put a destructive DROP in the script this banner sits above.
   const droppedMatviews = report.objectDiffs.filter((d) => d.dropDestroysData).length;
   const destructiveCount = droppedTables + droppedColumns + droppedMatviews;
+  // The same drops by name. Counts alone sent the reader down the whole report
+  // to find out which table or column the banner was about.
+  const droppedNames = [
+    ...report.tablesOnlyInB.map((table) => `table ${table.name}`),
+    ...report.matchedTables.flatMap((m) =>
+      m.columnsOnlyInB.map((column) => `column ${m.right.name}.${column.name}`),
+    ),
+    ...report.objectDiffs
+      .filter((d) => d.dropDestroysData)
+      .map((d) => `materialized view ${d.name}`),
+  ];
+  const droppedNamesLine = listWithCap(droppedNames, DROPPED_NAMES_SHOWN);
+  // The same counts in words, for the drift title: "1 table and 2 columns".
+  const droppedInWords = joinWithAnd(
+    [
+      droppedTables > 0 ? countOf(droppedTables, "table") : "",
+      droppedColumns > 0 ? countOf(droppedColumns, "column") : "",
+      droppedMatviews > 0 ? countOf(droppedMatviews, "materialized view") : "",
+    ].filter((part) => part !== ""),
+  );
 
   // Object differences count as changes. They did not, which meant a schema
   // whose only difference was a dropped view rendered "Schemas are in sync"
@@ -1476,6 +1653,14 @@ export function DiffReport({
     return false;
   });
   const showUnchanged = (only === null || only === "same") && unchanged.length > 0;
+  // Counted on the whole report, not the narrowed list, so pressing a tile
+  // never flips a card the reader opened or closed.
+  const cardCount =
+    report.tablesOnlyInA.length +
+    everyChangedTable.length +
+    report.tablesOnlyInB.length +
+    (report.objectDiffs.length > 0 ? 1 : 0);
+  const cardsOpen = !(foldCards && cardCount > 1);
   const nothingLeft =
     only !== null &&
     newTables.length === 0 &&
@@ -1483,6 +1668,36 @@ export function DiffReport({
     changedTables.length === 0 &&
     objectDiffs.length === 0 &&
     !showUnchanged;
+
+  // The short list of tables above the cards, in the order the cards come in.
+  // A drift report reads the other way round, so its words say what the live
+  // database did rather than what a script would do.
+  const drift = sides === "expected-live";
+  const indexGroups: TableIndexGroup[] = [
+    {
+      kind: "add",
+      title: drift ? "Missing" : "Added",
+      items: newTables.map((table) => ({ key: `add:${table.name}`, label: table.name })),
+    },
+    {
+      kind: "chg",
+      title: "Changed",
+      items: changedTables.map((match) => ({
+        key: `chg:${match.left.name}`,
+        label: match.exact
+          ? match.left.name
+          : drift
+            ? `${match.left.name} \u2192 ${match.right.name}`
+            : `${match.right.name} \u2192 ${match.left.name}`,
+      })),
+    },
+    {
+      kind: "rem",
+      title: drift ? "Live only" : "Removed",
+      items: extraTables.map((table) => ({ key: `rem:${table.name}`, label: table.name })),
+    },
+  ];
+  const indexedTables = newTables.length + changedTables.length + extraTables.length;
 
   return (
     <div className="space-y-3">
@@ -1492,8 +1707,9 @@ export function DiffReport({
           database. The title says which way to read the rows and the "?" beside
           it names the signs, which is cheaper than qualifying every row. How
           destructive, breaking and held back relate is in Compare's help
-          (lib/help/compare.ts). */}
-      <div className="flex items-center">
+          (lib/help/compare.ts). report-head keeps the title on the same printed
+          page as the first card under it. */}
+      <div className="report-head flex items-center">
         <span className="section-title">
           {sides === "expected-live" ? "Differences from the baseline" : "Changes to the target"}
         </span>
@@ -1524,6 +1740,16 @@ export function DiffReport({
         </p>
       )}
 
+      {/* Every table card is open, so with more than one the reader had to
+          fold them by hand to see what else changed. The list names them all
+          and folds or opens every card at once. */}
+      {indexedTables > 1 && (
+        <TableIndex
+          title={drift ? "Tables that differ" : "Tables with changes"}
+          groups={indexGroups}
+        />
+      )}
+
       {only === null && destructiveCount > 0 && (
         // Same rule as DataCompare.tsx, colour tracks risk, so a script whose
         // drops are commented out does not spend the loudest signal on the page.
@@ -1531,7 +1757,10 @@ export function DiffReport({
           <div>
             <div className="title">
               {sides === "expected-live"
-                ? `Going back to the baseline would drop ${destructiveCount} thing${destructiveCount === 1 ? "" : "s"}`
+                ? // A drift report is about what the live database did, so it
+                  // counts what the live database gained. It used to count
+                  // what undoing the drift would drop, in "things".
+                  `The live database gained ${droppedInWords} since the baseline`
                 : dropMode === "armed"
                   ? `${destructiveCount} destructive statement${destructiveCount === 1 ? "" : "s"} armed`
                   : dropMode === "safe"
@@ -1540,7 +1769,7 @@ export function DiffReport({
             </div>
             <div className="body">
               {sides === "expected-live"
-                ? "Undoing this drift needs "
+                ? "Going back to the baseline needs "
                 : "Making the target match the source needs "}
               {droppedTables > 0 && (
                 <b>
@@ -1562,7 +1791,8 @@ export function DiffReport({
                   </b>
                 </>
               )}
-              .{" "}
+              . {destructiveCount === 1 ? "It is" : "They are"}{" "}
+              <span className="mono">{droppedNamesLine}</span>.{" "}
               {sides === "expected-live"
                 ? "This page writes no SQL and drops nothing. Author a migration opens Compare with the live database already on the target side, and you choose what to compare it against."
                 : dropMode === "armed"
@@ -1592,6 +1822,7 @@ export function DiffReport({
       {(only === null ? tableRenames : []).map((cand) => (
         <RenameChip
           key={`${cand.leftName}-${cand.rightName}`}
+          dropMode={dropMode}
           candidate={cand}
           sides={sides}
         />
@@ -1605,6 +1836,7 @@ export function DiffReport({
           table={table}
           grants={grantsByTable.get(table.name) ?? []}
           sides={sides}
+          open={cardsOpen}
         />
       ))}
 
@@ -1615,6 +1847,7 @@ export function DiffReport({
           match={match}
           dropMode={dropMode}
           sides={sides}
+          open={cardsOpen}
         />
       ))}
 
@@ -1626,12 +1859,18 @@ export function DiffReport({
           table={table}
           dropMode={dropMode}
           sides={sides}
+          open={cardsOpen}
         />
       ))}
 
       {/* Views, sequences, types and functions, after the tables, because they
           are usually consequences of a table change rather than the point. */}
-      <SchemaObjectsCard diffs={objectDiffs} sides={sides} dropMode={dropMode} />
+      <SchemaObjectsCard
+        diffs={objectDiffs}
+        sides={sides}
+        dropMode={dropMode}
+        open={cardsOpen}
+      />
 
       {/* Unchanged tables: collapsed summary so the diff stays focused */}
       {showUnchanged && (

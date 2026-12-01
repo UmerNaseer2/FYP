@@ -91,6 +91,30 @@ describe("drift resolution bar", () => {
     expect(screen.getByRole("button", { name: /Check drift now/ })).toBeEnabled();
   });
 
+  it("shows Acknowledged in place of the button once the drift on screen is acknowledged", () => {
+    setRoutes(OK_ROUTES);
+    render(
+      <DriftResolutionBar
+        trackedSchemaId={7}
+        state="drifted"
+        compareHref="/compare?schema=7"
+        acknowledged
+        onDone={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText("Acknowledged")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Acknowledge/ })).toBeNull();
+    // It is a status, not a control. aria-disabled on a plain span says
+    // nothing to a screen reader, so it is not there (U8).
+    const done = screen.getByRole("status");
+    expect(done).toHaveTextContent("Acknowledged");
+    expect(done).not.toHaveAttribute("aria-disabled");
+    // The other ways to resolve the drift stay open.
+    expect(screen.getByRole("button", { name: "Re-baseline to live" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Check drift now/ })).toBeEnabled();
+  });
+
   it("offers only a re-check once the schema is back in sync", () => {
     setRoutes(OK_ROUTES);
     render(

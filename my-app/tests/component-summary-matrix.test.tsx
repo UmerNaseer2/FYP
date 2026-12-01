@@ -32,7 +32,7 @@
  *   commented it out is impossible rather than unlikely.
  *
  * What is NOT here:
- *  - The arithmetic. summaryRows in lib/compare-summary.ts turns a report into
+ *  - The arithmetic. summaryRows in lib/compare/summary.ts turns a report into
  *    these rows and has no suite of its own. Every number below does go through
  *    it, but the fixtures are built to reach a cell on screen rather than to
  *    cover the counting rules, so a row that is right for the wrong reason
@@ -236,6 +236,13 @@ describe("the board", () => {
     const { container } = board();
     expect(container.querySelector("details")).toHaveAttribute("open");
     expect(screen.getByRole("heading", { level: 3, name: "Summary" })).toBeInTheDocument();
+  });
+
+  it("starts shut when the page asks, as Compare does", () => {
+    // Compare's four count tiles already answer "how much changed", so the
+    // board waits to be opened there. Drift leaves it open.
+    const { container } = board({ defaultOpen: false });
+    expect(container.querySelector("details")).not.toHaveAttribute("open");
   });
 });
 

@@ -16,7 +16,11 @@ import {
   swapSourceWithTarget,
 } from "@/lib/compare-selection";
 import { buildDiffDocument } from "@/lib/compare-export";
-import { renameMatchingSkipped } from "@/lib/compare";
+import {
+  connectionNameOnly,
+  namedSchemaLabel,
+  renameMatchingSkipped,
+} from "@/lib/compare";
 import type {
   CompareScreen,
   ConnectionView,
@@ -31,6 +35,7 @@ import { CompareSummaryPanel } from "@/components/studio/CompareSummaryPanel";
 import { CompareHistory } from "@/components/studio/CompareHistory";
 import { ChangeMap } from "@/components/studio/ChangeMap";
 import { MigrationWorkbench } from "@/components/studio/MigrationWorkbench";
+import { CompareJumpBar } from "@/components/studio/CompareJumpBar";
 import { VersionDetectBar } from "@/components/studio/VersionDetectBar";
 import { CompareVersionTimeline } from "@/components/studio/CompareVersionTimeline";
 import { ComparisonSetBar } from "@/components/studio/ComparisonSetBar";
@@ -51,9 +56,9 @@ import {
   PlusIcon,
   RefreshIcon,
   XIcon,
-  CodeIcon,
 } from "@/components/ui/icons";
 import { apiFetch } from "@/lib/api-fetch";
+import { revealCard } from "@/lib/reveal-card";
 import {
   forgetCompare,
   hasMemory,
@@ -445,22 +450,6 @@ function findTableCard(index: number, nodeId: string): HTMLElement | null {
   return null;
 }
 
-/** Scroll to a card, open it, flash it, and put keyboard focus on it. */
-function revealTableCard(card: HTMLElement) {
-  if (card instanceof HTMLDetailsElement) card.open = true;
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  card.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "start" });
-  card.classList.remove("cp-flash");
-  // Read the layout so the animation starts again when the class comes back.
-  void card.offsetWidth;
-  card.classList.add("cp-flash");
-  window.setTimeout(() => card.classList.remove("cp-flash"), 1600);
-  const summary = card.querySelector<HTMLElement>(":scope > summary");
-  const target = summary ?? card;
-  if (!summary && !card.hasAttribute("tabindex")) card.setAttribute("tabindex", "-1");
-  target.focus({ preventScroll: true });
-}
-
 function CompareScreenView({ query }: { query: string }) {
   const orgPath = useOrgHref();
   const orgSlug = useOrg()?.slug ?? "";
@@ -525,14 +514,14 @@ function CompareScreenView({ query }: { query: string }) {
   const jumpToTable = useCallback((index: number, nodeId: string) => {
     const card = findTableCard(index, nodeId);
     if (card) {
-      revealTableCard(card);
+      revealCard(card);
       return;
     }
     setFilters((previous) => ({ ...previous, [index]: null }));
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         const again = findTableCard(index, nodeId);
-        if (again) revealTableCard(again);
+        if (again) revealCard(again);
       }),
     );
   }, []);
@@ -1055,7 +1044,10 @@ function CompareScreenView({ query }: { query: string }) {
           // else may build a second copy. Two copies could grade one change
           // differently.
           const diffDoc = outcome.report
-            ? buildDiffDocument(outcome.report, outcome.data)
+            ? buildDiffDocument(outcome.report, outcome.data, {
+                source: connectionNameOnly(source.displayName, outcome.report.left.database),
+                target: connectionNameOnly(outcome.displayName, outcome.report.right.database),
+              })
             : null;
           const filter = filters[outcome.index] ?? null;
           return (
@@ -1094,28 +1086,28 @@ function CompareScreenView({ query }: { query: string }) {
                     that could not be reached, or that repeats another, gives a
                     source the next Compare cannot read either. No run=1: the
                     swap only fills the pickers, and the reader decides when to
-                    run it. */}
-                {outcome.report && diffDoc && !outcome.sameAsSource && !outcome.error &&
-                  outcome.statementCount > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => setScriptFull(outcome.index)}
-                      title="The migration script over the whole window. Edits there are the same script as the side panel."
-                    >
-                      <CodeIcon size={14} />
-                      Open the script
-                    </button>
-                  )}
+                    run it. A tester missed it as plain text, so it is a
+                    bordered button with Swap's turning arrows, and it names
+                    the target it puts on the source side: the connection and
+                    the schema, because two targets can sit on one connection
+                    and their buttons must not read the same. */}
                 {outcome.report && (
                   <Link
                     href={orgPath(
                       `/compare?${selectionToQuery(swapSourceWithTarget(selection, outcome.index))}`
                     )}
-                    className="btn btn-ghost btn-sm"
-                    title="Make this target the source and the current source a target. Press Compare to run it."
+                    className="btn btn-secondary btn-sm cp-outcome__swap"
+                    title={`Make ${outcome.displayName}.${outcome.schema} the source and ${source.displayName}.${source.schema} a target. Press Compare to run it.`}
+                    aria-label={`Use ${outcome.displayName}.${outcome.schema} as source`}
                   >
-                    Use as source
+                    <RefreshIcon size={14} />
+                    <span>
+                      Use{" "}
+                      <span className="cp-outcome__swap-name">
+                        {outcome.displayName}.{outcome.schema}
+                      </span>{" "}
+                      as source
+                    </span>
                   </Link>
                 )}
               </div>
@@ -1147,6 +1139,21 @@ function CompareScreenView({ query }: { query: string }) {
                 />
               ) : outcome.report && diffDoc ? (
                 <>
+                  {/* Summary, Map, Tables and Script, stuck to the top while
+                      this result scrolls past, so the script is one press away
+                      wherever the reader is. Not for a result with nothing to
+                      change, which is short. */}
+                  {outcome.delta && outcome.delta.total > 0 && (
+                    <CompareJumpBar
+                      label={
+                        outcomes.length === 1
+                          ? "Parts of this result"
+                          : `Parts of target ${outcome.index + 1}`
+                      }
+                      tables={outcome.delta.tablesTouched}
+                      statements={outcome.statementCount}
+                    />
+                  )}
 
                   {/* Before the diff, because it can change what the diff MEANS:
                       if the target declares the higher version, the script on
@@ -1224,8 +1231,10 @@ function CompareScreenView({ query }: { query: string }) {
                           <b>
                             {outcome.delta.total} change{outcome.delta.total === 1 ? "" : "s"}
                           </b>
-                          , the number in the header. Press a tile to show only that
-                          kind, in the list and on the map.
+                          , the number in the header.{" "}
+                          <span className="no-print">
+                            Press a tile to show only that kind, in the list and on the map.
+                          </span>
                         </p>
                       )}
                     </div>
@@ -1278,7 +1287,7 @@ function CompareScreenView({ query }: { query: string }) {
                         />
                       )}
                       {/* Two big schemas with little in common are not searched
-                          for renamed tables (lib/compare has a limit, or the
+                          for renamed tables (lib/compare/diff has a limit, or the
                           search takes minutes). Said here, or a reader who knows
                           a table was renamed sees a create and a drop for it and
                           takes the report to be wrong. */}
@@ -1304,12 +1313,17 @@ function CompareScreenView({ query }: { query: string }) {
                       <SummaryMatrix
                         report={outcome.report}
                         allowDataLoss={allowDataLoss}
+                        defaultOpen={false}
                       />
-                      <DiffReport
-                        report={outcome.report}
-                        allowDataLoss={allowDataLoss}
-                        only={filter}
-                      />
+                      {/* data-jump: where Tables in the bar above takes the reader. */}
+                      <div data-jump="tables">
+                        <DiffReport
+                          report={outcome.report}
+                          allowDataLoss={allowDataLoss}
+                          only={filter}
+                          foldCards
+                        />
+                      </div>
                       {outcome.data && (
                         <DataCompare
                           result={outcome.data}
@@ -1337,11 +1351,19 @@ function CompareScreenView({ query }: { query: string }) {
                       // targets on one page they are usually all called "public",
                       // and three drafts called sync_public_to_public would be
                       // impossible to tell apart in the registry or in review.
-                      suggestedName={`sync_${outcome.report.right.database}_${outcome.report.right.schema}_from_${outcome.report.left.database}_${outcome.report.left.schema}`
+                      // The ends are the saved connections' names, because a
+                      // staging and a live copy of one app share a database
+                      // name too: "sync_appdb_public_from_appdb_public".
+                      suggestedName={`sync_${connectionNameOnly(outcome.displayName, outcome.report.right.database)}_${outcome.report.right.schema}_from_${connectionNameOnly(source.displayName, outcome.report.left.database)}_${outcome.report.left.schema}`
                         .replace(/[^a-z0-9_]/gi, "_")
+                        .replace(/_+/g, "_")
                         .toLowerCase()}
-                      suggestedDescription={`Sync ${outcome.report.right.database}.${outcome.report.right.schema} to match ${outcome.report.left.database}.${outcome.report.left.schema}`}
-                      targetLabel={`${outcome.report.right.database}.${outcome.report.right.schema}`}
+                      suggestedDescription={`Sync ${namedSchemaLabel(outcome.displayName, outcome.report.right.database, outcome.report.right.schema)} to match ${namedSchemaLabel(source.displayName, outcome.report.left.database, outcome.report.left.schema)}`}
+                      targetLabel={namedSchemaLabel(
+                        outcome.displayName,
+                        outcome.report.right.database,
+                        outcome.report.right.schema,
+                      )}
                       targetSchema={outcome.report.right.schema}
                       targetDatabase={
                         outcome.connectionDatabase ?? outcome.report.right.database

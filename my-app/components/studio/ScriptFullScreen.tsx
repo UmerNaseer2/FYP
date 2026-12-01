@@ -25,6 +25,8 @@ export type ScriptFullScreenProps = {
   onReset: () => void;
   onCopy: () => void;
   copied: boolean;
+  /** The browser refused the copy just now, so the button says so. */
+  copyBlocked?: boolean;
   /** The line and statement tally the side panel shows under its editor. */
   tally: ReactNode;
   onClose: () => void;
@@ -39,6 +41,7 @@ export function ScriptFullScreen({
   onReset,
   onCopy,
   copied,
+  copyBlocked = false,
   tally,
   onClose,
 }: ScriptFullScreenProps) {
@@ -170,9 +173,14 @@ export function ScriptFullScreen({
             <RefreshIcon size={12} />
             Reset
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onCopy}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onCopy}
+            title={copyBlocked ? "The browser blocked the copy. Select the script and copy it yourself." : undefined}
+          >
             {copied ? <CheckIcon size={12} /> : <ClipboardIcon size={12} />}
-            {copied ? "Copied" : "Copy"}
+            {copied ? "Copied" : copyBlocked ? "Copy blocked" : "Copy"}
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
             <XIcon size={14} />

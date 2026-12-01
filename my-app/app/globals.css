@@ -47,16 +47,19 @@ body {
   /* The shell is a full-height two-column grid whose column widths and height
      are inline styles on StudioShell, so !important is the only way to unwind
      it for paper. Its <main> scrolls, and an overflow container prints as one
-     clipped page. */
+     clipped page. Both also paint the page colour, which printed as a tinted
+     box that stopped where the content stopped, so paper is plain white. */
   .studio {
     display: block !important;
     height: auto !important;
     min-height: 0 !important;
+    background: #fff !important;
   }
 
   .studio main {
     overflow: visible !important;
     height: auto !important;
+    background: #fff !important;
   }
 
   /* Navigation, controls, and anything that opted out with .no-print. None of
@@ -74,6 +77,17 @@ body {
     display: none !important;
   }
 
+  /* Screen-only helpers: the "?" notes, the fold arrows (every fold is opened
+     for print, so an arrow points at nothing), Expand all and Collapse all, and
+     the line that says a version can be clicked. */
+  .help-hint,
+  .chev,
+  .vtl__chev,
+  .vtl__hint,
+  .ti-seg {
+    display: none !important;
+  }
+
   /* Compare's own print rules (its migration draft is hidden, since a text box
      prints only the lines scrolled into view) live in atelier-compare.css. */
 
@@ -86,10 +100,18 @@ body {
     overflow-x: visible !important;
   }
 
+  /* A report's title stays with the first card under it, never alone at the
+     foot of a page. */
+  .report-head {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
   /* Keep a card whole on one page wherever it fits. */
   .panel,
   .card,
   .table-group,
+  .ti,
   .matrix-wrap,
   .banner,
   .warn-inline,
@@ -107,7 +129,10 @@ body {
   .delta,
   .matrix td,
   .matrix th,
-  .banner {
+  .banner,
+  .vtl__dot,
+  .vtl__mark,
+  .ti-grp__lab i {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
@@ -690,6 +715,12 @@ button.flink { background:none; border:0; padding:0; font:inherit; }
          /* As wide as its text, but never past the screen edges (centred with left:50%, a phone would otherwise squeeze it into half the width). */
          width:max-content; max-width:calc(100vw - 32px); }
 .toast.show { opacity:1; transform: translateX(-50%) translateY(0); }
+/* A button inside a toast ("Try again"). The toast lets clicks through, so the button asks for them. */
+.toast__action { pointer-events:auto; flex:none; background:none; border:0; padding:2px 4px; margin:-2px -4px -2px 2px;
+                 border-radius:6px; color:inherit; font:inherit; font-weight:600; text-decoration:underline;
+                 text-underline-offset:2px; cursor:pointer; transition: background-color .15s ease; }
+.toast__action:hover { background: color-mix(in oklab, currentColor 14%, transparent); }
+.toast__action:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 
 /* tiny pulse on a freshly-tested row */
 @keyframes flash { 0%{background: color-mix(in oklab, var(--sync) 20%, transparent);} 100%{ background: transparent;} }
@@ -775,6 +806,12 @@ button.flink { background:none; border:0; padding:0; font:inherit; }
              border-bottom:1px solid var(--border); cursor:pointer; list-style:none; }
 .tg-header::-webkit-details-marker { display:none; }
 .tg-header .name { font-family:var(--mono), ui-monospace; font-size:13.5px; font-weight:600; }
+/* A long name, a rename pill and the counts can outgrow a narrow card. The
+   header then wraps: the counts move to a second line, still on the right,
+   instead of being squeezed into a column or clipped by the card's edge. */
+.tg-header { flex-wrap:wrap; row-gap:8px; }
+.tg-header .name { min-width:0; overflow-wrap:anywhere; }
+.tg-header .delta, .tg-header .pill { white-space:nowrap; }
 .tg-header .chev { color:var(--text-3); flex:none; transition: transform .15s ease; transform: rotate(-90deg); }
 details[open] > .tg-header .chev { transform: rotate(0deg); }
 
@@ -786,6 +823,92 @@ details[open] > .tg-header .chev { transform: rotate(0deg); }
    element is hidden as well as list-style, which is why both are here. */
 summary.obj-header { cursor:pointer; list-style:none; user-select:none; }
 summary.obj-header::-webkit-details-marker { display:none; }
+
+/* The list of tables above a diff report (components/studio/TableIndex)
+   Every added, changed and removed table as a chip. A chip opens its card and
+   takes the reader to it; the switch folds or opens every card at once. The
+   thumb behind the switch slides to the state the cards are really in, and
+   leaves when some are open and some are not. */
+.ti { display:grid; gap:12px; padding:14px 16px; background:var(--surface); border:1px solid var(--border);
+      border-radius:var(--r-lg); }
+.ti__top { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.ti__title { display:inline-flex; align-items:center; gap:8px; font:700 15px/20px var(--display); color:var(--text); }
+.ti__total { font:500 12px/1 var(--mono); padding:4px 8px; border-radius:var(--r-pill); background:var(--surface-2);
+             color:var(--text-2); }
+.ti-seg { position:relative; margin-left:auto; display:inline-grid; grid-template-columns:1fr 1fr; padding:3px;
+          border:1px solid var(--border-strong); border-radius:var(--r-pill); }
+.ti-seg__thumb { position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px); border-radius:var(--r-pill);
+                 background:var(--text); opacity:0; transform:translateX(0) scale(.92); pointer-events:none;
+                 transition: transform var(--dur-3) var(--ease-spring), opacity var(--dur-2) var(--ease-out); }
+.ti-seg[data-fold="open"] .ti-seg__thumb { opacity:1; transform:translateX(0); }
+.ti-seg[data-fold="closed"] .ti-seg__thumb { opacity:1; transform:translateX(100%); }
+.ti-seg__btn { position:relative; z-index:1; display:inline-flex; align-items:center; justify-content:center; gap:6px;
+               min-height:38px; padding:0 14px; border:0; border-radius:var(--r-pill); background:transparent;
+               color:var(--text-2); font:600 13px/1 var(--sans); white-space:nowrap; cursor:pointer;
+               transition: color var(--dur-2) var(--ease-out); }
+.ti-seg__btn:hover { color:var(--text); }
+.ti-seg__btn.is-on { color:var(--bg); }
+.ti__groups { display:grid; gap:10px; }
+.ti-grp { display:grid; grid-template-columns:112px minmax(0,1fr); gap:6px 12px; align-items:start; }
+.ti-grp__lab { display:inline-flex; align-items:center; gap:7px; padding-top:9px; font:600 12.5px/18px var(--sans); }
+.ti-grp__lab i { width:8px; height:8px; border-radius:3px; background:currentColor; flex:none; }
+.ti-grp__n { font:500 11.5px/1 var(--mono); color:var(--text-3); }
+.ti-grp--add .ti-grp__lab, .ti-grp--add .ti-chip__sg { color:var(--add); }
+.ti-grp--chg .ti-grp__lab, .ti-grp--chg .ti-chip__sg { color:var(--change); }
+.ti-grp--rem .ti-grp__lab, .ti-grp--rem .ti-chip__sg { color:var(--remove); }
+.ti-chips { display:flex; flex-wrap:wrap; gap:6px; min-width:0; margin:0; padding:0; list-style:none; }
+.ti-chips > li { display:flex; min-width:0; max-width:100%;
+                 animation: ti-rise var(--dur-3) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 28ms); }
+.ti-chip { display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:36px; padding:0 12px;
+           border:1px solid var(--border); border-radius:var(--r-pill); background:var(--surface-2); color:var(--text);
+           font:500 12.5px/1 var(--mono); cursor:pointer;
+           transition: border-color var(--dur-2) var(--ease-out), background-color var(--dur-2) var(--ease-out),
+                       box-shadow var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-spring); }
+.ti-chip__sg { flex:none; font-weight:700; }
+.ti-chip__name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ti-chip:hover { border-color:var(--accent); background:var(--surface); box-shadow:var(--shadow-sm); transform:translateY(-1px); }
+.ti-chip:active { transform:scale(.97); }
+.ti-chip--more { border-style:dashed; color:var(--text-2); font:600 12.5px/1 var(--sans); }
+@keyframes ti-rise { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+@media (pointer: coarse) {
+  .ti-seg__btn, .ti-chip { min-height:44px; }
+}
+@media (max-width: 560px) {
+  .ti { padding:12px; }
+  .ti-seg { margin-left:0; }
+  .ti-grp { grid-template-columns:minmax(0,1fr); gap:6px; }
+  .ti-grp__lab { padding-top:0; }
+}
+
+/* A card the reader was sent to (lib/ui/reveal-card): it stops clear of the
+   top bar and rings once. */
+[data-table-card] { scroll-margin-top:88px; }
+.card-flash { animation: card-flash 1.4s var(--ease-out); }
+@keyframes card-flash {
+  0%, 30% { box-shadow:0 0 0 3px var(--accent); }
+  100% { box-shadow:0 0 0 3px transparent; }
+}
+
+/* Folding a card slides it shut instead of snapping, where the browser can
+   animate to and from "auto". Elsewhere it opens and closes at once, as
+   before. */
+@supports selector(::details-content) {
+  @media (prefers-reduced-motion: no-preference) {
+    details.table-group { interpolate-size: allow-keywords; }
+    details.table-group::details-content {
+      block-size:0; overflow-y:clip;
+      transition: block-size var(--dur-3) var(--ease-out), content-visibility var(--dur-3) allow-discrete;
+    }
+    details.table-group[open]::details-content { block-size:auto; }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ti-chips > li { animation:none; }
+  .ti-seg__thumb, .ti-seg__btn, .ti-chip { transition:none; }
+  .ti-chip:hover, .ti-chip:active { transform:none; }
+  .card-flash { animation:none; outline:3px solid var(--accent); outline-offset:2px; }
+}
 
 /* richer diff-row internals (extends the foundation .diff-row) */
 .diff-row { border-radius:0 6px 6px 0; margin:2px 0; }
@@ -953,6 +1076,28 @@ summary.obj-header::-webkit-details-marker { display:none; }
           border:1px dashed color-mix(in oklab, var(--drift) 45%, transparent);
           display:flex; align-items:center; gap:10px; font-size:12.5px; }
 .rename .what { font-family:var(--mono), ui-monospace; font-size:11.5px; color:var(--text-2); }
+
+/* An accepted table or column rename. The old name is muted, never struck:
+   a strike reads as a drop, and the script renames and keeps the rows. */
+.rename-old { color:var(--text-3); }
+.tg-header .rename-old { font-weight:600; }
+.rename-arrow { color:var(--text-3); margin:0 6px; font-weight:500; }
+.rename-pill svg { flex:none; }
+.rename-note { display:flex; align-items:flex-start; gap:12px; margin:12px 14px 4px; padding:12px 14px;
+               border-radius:var(--r-lg);
+               background: color-mix(in oklab, var(--drift-soft) 55%, var(--surface));
+               border:1px solid color-mix(in oklab, var(--drift) 28%, transparent); }
+.rename-note + .obj-group { border-top:none; }
+.rename-note__icon { width:28px; height:28px; border-radius:var(--r-pill); display:grid; place-items:center;
+                     flex:none; background:var(--drift-soft); color:var(--drift); }
+.rename-note__title { font-size:13.5px; line-height:20px; font-weight:700; color:var(--text); }
+.rename-note__text { margin:2px 0 0; font-size:12.5px; line-height:19px; color:var(--text-2); text-wrap:pretty; }
+.rename-note__text code { font-family:var(--mono), ui-monospace; font-size:11.5px; color:var(--text); }
+/* Keyed to [open], so it plays each time the card opens, not only on load. */
+@media (prefers-reduced-motion: no-preference) {
+  details[open] > .rename-note { animation: rename-note-in 180ms var(--ease-out) both; }
+}
+@keyframes rename-note-in { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
 
 /* inline warning banner */
 .warn-inline { display:flex; gap:10px; padding:10px 12px; border-radius:8px;
@@ -1438,7 +1583,7 @@ summary.obj-header::-webkit-details-marker { display:none; }
    one it hangs from. The lines between boxes are borders on li::before and
    li::after, the classic CSS org chart: each child draws half of the bar
    above it and its own drop line, and the first and last child trim the
-   bar's ends. The tints follow shareBand in lib/query-analysis.ts: hot is
+   bar's ends. The tints follow shareBand in lib/performance/query-analysis/: hot is
    half of the query or more, warm a fifth or more. Theme tokens only, so
    light and dark both work.
    ============================================================================ */
@@ -1791,7 +1936,7 @@ kbd { font:500 11px/1 var(--mono); padding:3px 6px; border-radius:6px; border:1p
   .ny em { position:absolute; top:-4px; right:-4px; min-width:18px; padding:1px 5px; font-size:11px; }
   .ny { position:relative; }
 }
-/* ——— The logo reveal (components/studio/LogoIntro, lib/intro.ts) ——— */
+/* ——— The logo reveal (components/studio/LogoIntro, lib/ui/intro.ts) ——— */
 .boot { position:fixed; inset:0; z-index:200; display:grid; place-items:center; cursor:pointer; overflow:hidden; }
 .bt-bg { position:absolute; inset:0; background:var(--bg); }
 .bt-bg::after { content:""; position:absolute; left:50%; top:50%; width:min(78vmin, 620px); aspect-ratio:1; translate:-50% -50%;

@@ -3951,7 +3951,7 @@ function alterStatementsForMatch(
           tableColumnQuery(tName, colMatch.left.name),
           `ALTER TABLE ${q(tName)} RENAME COLUMN ${q(colMatch.right.name)} TO ${q(colMatch.left.name)};`
         ),
-        description: `Rename column "${colMatch.right.name}" → "${colMatch.left.name}" in "${tName}" (${columnMatchPercent(colMatch.score)}% match — verify this is a rename before running)`,
+        description: `Rename column "${colMatch.right.name}" → "${colMatch.left.name}" in "${tName}" (${columnMatchPercent(colMatch.score)}% alike; check this is a rename before running)`,
         kind: "RENAME_COLUMN",
         severity: "breaking",
         tableName: tName,
@@ -5067,7 +5067,7 @@ export function generateMigration(
     if (!match.exact) {
       statements.push({
         sql: `ALTER TABLE IF EXISTS ${q(match.right.name)} RENAME TO ${q(match.left.name)};`,
-        description: `Rename table "${match.right.name}" → "${match.left.name}" (${match.score}% similarity — verify this is a rename and not two unrelated tables)`,
+        description: `Rename table "${match.right.name}" → "${match.left.name}", rows kept (${match.score}% alike; check this is one table renamed and not two unrelated tables)`,
         kind: "RENAME_TABLE",
         severity: "breaking",
         tableName: match.right.name,

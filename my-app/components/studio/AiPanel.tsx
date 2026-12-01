@@ -100,11 +100,11 @@ function accessFromStatus(view: AiStatusView | null, feature: AiFeature): AiAcce
   if (!view) return off("Could not check whether AI is on here. Reload the page to try again.");
   if (!view.configured) return off(view.problem ?? "AI is not set up on this server.");
   if (!view.enabled) {
-    return off("AI is switched off for this organization. An Admin can switch it on in Admin, AI.");
+    return off("AI is switched off for this organization. An Admin can switch it on in the AI tab on the Admin page.");
   }
   if (!view.features[feature]) {
     return off(
-      `${FEATURE_LABELS[feature]} is switched off for this organization. An Admin can switch it on in Admin, AI.`
+      `${FEATURE_LABELS[feature]} is switched off for this organization. An Admin can switch it on in the AI tab on the Admin page.`
     );
   }
   return { kind: "on" };
@@ -250,9 +250,11 @@ export function AiPanel<T>({
 
   if (access.kind === "unknown") return null;
 
+  // On paper only an answer means anything, so every other state of the card
+  // (switched off, not asked yet, asking, failed) is left out of a print.
   if (access.kind === "off") {
     return (
-      <Card className="ai-panel p-4 sm:p-5">
+      <Card className="ai-panel no-print p-4 sm:p-5">
         <h3 className="section-title flex items-center gap-2">
           {title}
           <Pill tone="brand">AI</Pill>
@@ -297,7 +299,7 @@ export function AiPanel<T>({
   }
 
   return (
-    <Card className="ai-panel p-4 sm:p-5" aria-live="polite">
+    <Card className={`ai-panel p-4 sm:p-5${state.kind === "answer" ? "" : " no-print"}`} aria-live="polite">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="section-title flex items-center gap-2">

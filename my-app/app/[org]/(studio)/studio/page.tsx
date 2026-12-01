@@ -4,6 +4,7 @@ import "@/app/styles/atelier-dashboard.css";
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -43,7 +44,7 @@ import { statusLine } from "./status-line";
  *
  * Every tracked schema (GET /api/lineage) is drawn as one building in a small
  * city. The roof says what the last drift check found, with a colour and a
- * glyph from the one status system (lib/status-look), and the height is a real
+ * glyph from the one status system (lib/ui/status-look), and the height is a real
  * number about the schema: how many versions it has recorded, or how many
  * tables its latest recorded version had. Press a building to read about it
  * and to act on it. Drifted schemas stand at the front. Real data only.
@@ -86,6 +87,7 @@ type ConnectionRow = {
   id: number;
   name: string;
   host: string;
+  port: number;
   database_name: string;
   type: string;
 };
@@ -189,13 +191,21 @@ export default function DashboardPage() {
   const [trackSubmitting, setTrackSubmitting] = useState(false);
   const [trackError, setTrackError] = useState<string | null>(null);
 
-  // Untrack confirm. No "removing" flag, ConfirmDialog closes on confirm, so
-  // a busy label on its button could never be seen.
+  // Untrack confirm. ConfirmDialog closes on confirm, so a busy label on its
+  // button could never be seen: the progress shows on the card's own button.
   const [untrackTarget, setUntrackTarget] = useState<TrackedSchema | null>(null);
+  // The schema being removed, from the confirm until the server answers. The
+  // ref is the real lock: it is set at once, so a second confirm in the same
+  // moment sends nothing.
+  const [untrackingId, setUntrackingId] = useState<number | null>(null);
+  const untrackSending = useRef(false);
 
   // ── Load the list ──────────────────────────────────────────────────────────
-  const loadList = useCallback(async () => {
-    setListPhase("loading");
+  // `quiet` keeps the page on screen while the list is read again (after a
+  // drift check, say). Swapping it for the loading block made the page jump
+  // to the top. A failed quiet read still shows the error.
+  const loadList = useCallback(async (quiet = false) => {
+    if (!quiet) setListPhase("loading");
     try {
       const res = await apiFetch("/api/lineage", { cache: "no-store" });
       const data = await res.json().catch(() => null);
@@ -421,7 +431,9 @@ export default function DashboardPage() {
         return;
       }
       setTrackOpen(false);
-      await loadList();
+      // Show the schema that was just tracked, not whichever sorts first.
+      if (typeof data?.trackedSchema?.id === "number") setSelectedId(data.trackedSchema.id);
+      await loadList(true);
     } catch {
       setTrackError("Network error while tracking the schema.");
     } finally {
@@ -432,6 +444,9 @@ export default function DashboardPage() {
   // ── Actions on the picked schema ───────────────────────────────────────────────────────
   async function checkDrift(item: TrackedSchema) {
     if (checkRefusal !== null) return;
+    // Keep this schema's card on screen. The list is sorted by state, so a
+    // new result can move it, and "the first one" would then be another schema.
+    setSelectedId(item.id);
     setCheckingId(item.id);
     setCardError(null);
     try {
@@ -446,7 +461,7 @@ export default function DashboardPage() {
         return;
       }
       // The check wrote a drift_event; reload so the card + summary reflect it.
-      await loadList();
+      await loadList(true);
     } catch {
       setCardError({ id: item.id, msg: "Network error during the drift check.", from: "check" });
     } finally {
@@ -455,12 +470,16 @@ export default function DashboardPage() {
   }
 
   async function confirmUntrack() {
-    if (!untrackTarget || untrackRefusal !== null) return;
+    if (!untrackTarget || sessionLoading || untrackRefusal !== null) return;
+    if (untrackSending.current) return;
     // ConfirmDialog closes itself the moment you press confirm, so the failure
     // has to land on the card, the dialog is gone before the fetch resolves,
     // and a schema that is still tracked looks exactly like one that was
     // removed.
     const target = untrackTarget;
+    untrackSending.current = true;
+    setUntrackingId(target.id);
+    setCardError(null);
     try {
       const res = await apiFetch("/api/lineage", {
         method: "DELETE",
@@ -471,7 +490,7 @@ export default function DashboardPage() {
         const data = await res.json().catch(() => null);
         setCardError({
           id: target.id,
-          msg: data?.error ?? "Could not stop tracking this schema.",
+          msg: data?.error ?? "Could not stop tracking this schema. It is still tracked.",
           from: "untrack",
         });
         setUntrackTarget(null);
@@ -479,14 +498,20 @@ export default function DashboardPage() {
       }
       setCardError(null);
       setUntrackTarget(null);
-      await loadList();
+      // Off the page at once: the server has removed it, so it must not sit
+      // here looking tracked while the list is read again (or if that read fails).
+      setItems((list) => list.filter((item) => item.id !== target.id));
+      await loadList(true);
     } catch {
       setCardError({
         id: target.id,
-        msg: "Network error while untracking the schema.",
+        msg: "Network error while untracking the schema. It is still tracked.",
         from: "untrack",
       });
       setUntrackTarget(null);
+    } finally {
+      untrackSending.current = false;
+      setUntrackingId(null);
     }
   }
 
@@ -517,6 +542,18 @@ export default function DashboardPage() {
   );
   const noConnections = connPhase.kind === "ready" && connections.length === 0;
 
+  // Two tracked schemas can share a name (public in Staging and public in
+  // Production). Those are told apart by their saved connection's name,
+  // which goes first so a shortened label still shows it.
+  const nameCounts = new Map<string, number>();
+  for (const item of sorted) {
+    nameCounts.set(item.schemaName, (nameCounts.get(item.schemaName) ?? 0) + 1);
+  }
+  const displayName = (item: TrackedSchema): string =>
+    (nameCounts.get(item.schemaName) ?? 0) > 1 && item.connectionName
+      ? `${item.connectionName} · ${item.schemaName}`
+      : item.schemaName;
+
   const buildings: Building[] = sorted.map((item) => {
     const tables = tableCounts[item.id];
     const amount =
@@ -527,11 +564,11 @@ export default function DashboardPage() {
           : "table count not known";
     return {
       id: item.id,
-      name: item.schemaName,
+      name: displayName(item),
       status: item.driftStatus ?? "unchecked",
       value: heightBy === "versions" ? item.migrationCount : (tables ?? null),
       label:
-        `${item.schemaName}, ` +
+        `${displayName(item)}, ` +
         `${statusLook(item.driftStatus).label}, ${amount}`,
     };
   });
@@ -786,6 +823,8 @@ export default function DashboardPage() {
                     errorFromCheck={cardError?.from === "check"}
                     checkRefusal={checkRefusal}
                     untrackRefusal={untrackRefusal}
+                    untrackWaiting={sessionLoading}
+                    untracking={untrackingId === selected.id}
                     onCheckDrift={() => void checkDrift(selected)}
                     onUntrack={() => setUntrackTarget(selected)}
                   />
@@ -815,10 +854,10 @@ export default function DashboardPage() {
                             <td>
                               <button
                                 type="button"
-                                aria-label={`Show ${item.schemaName} in the skyline`}
+                                aria-label={`Show ${displayName(item)} in the skyline`}
                                 onClick={() => setSelectedId(item.id)}
                               >
-                                {item.schemaName}
+                                {displayName(item)}
                               </button>
                             </td>
                             <td>
@@ -866,7 +905,7 @@ export default function DashboardPage() {
                 onClick={() => setSelectedId(item.id)}
               >
                 <span className="sk-nr-main">
-                  <b title={item.schemaName}>{item.schemaName}</b>
+                  <b title={displayName(item)}>{displayName(item)}</b>
                   <StatusChip status={item.driftStatus} variant="mark" size="sm" />
                   <span className="sk-nr-sum">{item.driftSummary ?? "No details were recorded."}</span>
                 </span>
@@ -900,7 +939,8 @@ export default function DashboardPage() {
         }
       >
         <p className="text-[12.5px]" style={{ color: "var(--text-2)" }}>
-          A baseline snapshot is taken now, as lineage <span className="mono">v1.0.0</span>.
+          Schema Studio saves what this schema looks like right now, as version{" "}
+          <span className="mono">1.0.0</span>. Later checks compare the live schema with that copy.
         </p>
 
         <div>
@@ -915,7 +955,7 @@ export default function DashboardPage() {
             }
             options={connections.map((c) => ({
               value: String(c.id),
-              label: `${c.name} · ${c.host}/${c.database_name}`,
+              label: `${c.name} · ${c.host}:${c.port}/${c.database_name}`,
             }))}
             onChange={(value) => void onPickConnection(value)}
           />
@@ -1003,7 +1043,10 @@ export default function DashboardPage() {
         title="Stop tracking this schema?"
         description={
           <>
-            <span className="mono">{untrackTarget?.schemaName}</span>{" "}
+            {/* Two connections can each hold a schema of the same name, so
+                the question says which one. */}
+            <span className="mono">{untrackTarget?.schemaName}</span>
+            {untrackTarget?.connectionName ? ` on ${untrackTarget.connectionName}` : ""}{" "}
             and its captured snapshots, lineage, and drift history will be
             removed. This can&apos;t be undone.
           </>
@@ -1401,7 +1444,8 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
 /**
  * The picked building in words: its state as a chip, its name, two numbers,
  * ONE status line (the state, who found it, when, and how often it is
- * checked), one main button, and a More menu for everything else.
+ * checked), one main button, a More menu for the rest, and Stop tracking on
+ * its own row at the foot.
  */
 function Inspector({
   item,
@@ -1412,6 +1456,8 @@ function Inspector({
   errorFromCheck,
   checkRefusal,
   untrackRefusal,
+  untrackWaiting,
+  untracking,
   onCheckDrift,
   onUntrack,
 }: {
@@ -1427,6 +1473,10 @@ function Inspector({
   checkRefusal: string | null;
   /** Why this role may not stop tracking, or null. */
   untrackRefusal: string | null;
+  /** The session has not said yet what this role may do, so the button waits. */
+  untrackWaiting: boolean;
+  /** This schema is being removed right now. */
+  untracking: boolean;
   onCheckDrift: () => void;
   onUntrack: () => void;
 }) {
@@ -1464,6 +1514,7 @@ function Inspector({
   // is most useful opened; anything else wants a check.
   const main =
     item.driftStatus === "drifted" ? "review" : item.driftStatus === "in_sync" ? "open" : "check";
+  const stopNoteId = useId();
 
   // The rest goes in the More menu.
   const more: MenuItem[] = [];
@@ -1488,14 +1539,8 @@ function Inspector({
       ),
     });
   }
-  more.push({
-    key: "stop",
-    label: "Stop tracking",
-    ariaLabel: `Stop tracking ${name}`,
-    onSelect: onUntrack,
-    disabled: untrackRefusal !== null,
-    title: untrackRefusal ?? undefined,
-  });
+  // Stop tracking is not in the menu. It has its own row at the foot of the
+  // card (below), so it is easy to find and still away from the main action.
 
   return (
     <div className="sk-ins">
@@ -1589,6 +1634,37 @@ function Inspector({
           </Button>
         )}
         <MoreMenu name={name} items={more} />
+      </div>
+
+      {/* Its own quiet row under a hairline: easy to find, hard to press by
+          mistake, and it still asks before anything is removed. A role that
+          may not use it sees it switched off, with the reason as a tooltip
+          and in the note under the page header. */}
+      <div className="sk-stop" data-tour="stop-tracking">
+        <button
+          type="button"
+          className="sk-stop-btn"
+          onClick={onUntrack}
+          disabled={untrackWaiting || untrackRefusal !== null || untracking}
+          aria-busy={untracking}
+          title={untrackRefusal ?? undefined}
+          aria-label={untracking ? `Stopping tracking of ${name}` : `Stop tracking ${name}`}
+          aria-describedby={stopNoteId}
+        >
+          {untracking ? (
+            <span className="spin sk-stop-spin" aria-hidden="true" />
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 12s3.5-7 10-7c2.1 0 3.9.7 5.4 1.7M22 12s-3.5 7-10 7c-2.1 0-3.9-.7-5.4-1.7" />
+              <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+              <path d="m3 3 18 18" />
+            </svg>
+          )}
+          {untracking ? "Stopping…" : "Stop tracking"}
+        </button>
+        <span className="sk-stop-note" id={stopNoteId}>
+          Removes its snapshots and drift history. The database is not touched.
+        </span>
       </div>
     </div>
   );

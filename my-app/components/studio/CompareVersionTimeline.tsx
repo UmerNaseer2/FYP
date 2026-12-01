@@ -16,7 +16,7 @@
 // opened: most comparisons never open it, and a comparison should not cost
 // another trip to each database for a panel nobody looked at. A side with no
 // saved connection, or one the comparison already carried whole, shows the
-// entries it came with. lib/compare-timeline.ts holds the rules for which side
+// entries it came with. lib/compare/timeline.ts holds the rules for which side
 // is read which way.
 // ---------------------------------------------------------------------------
 
@@ -313,9 +313,12 @@ export function CompareVersionTimeline({
     );
   }
 
+  // Printing opens every fold and the page is captured at once, so a timeline
+  // nobody opened would print as its loading line. It is left off the paper
+  // until it has been read.
   return (
     <details
-      className="verdet__more"
+      className={`verdet__more${waiting.length > 0 ? " no-print" : ""}`}
       onToggle={(event) => {
         if (event.currentTarget.open) onOpen();
       }}

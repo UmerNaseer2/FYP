@@ -8,4 +8,4 @@
  * and the packages cannot drift apart again: the screens said v2.0.0 for weeks
  * while this package still said 0.1.0.
  */
-export const APP_VERSION = "2.0.0";
+export const APP_VERSION = "2.1.1";

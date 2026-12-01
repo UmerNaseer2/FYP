@@ -2995,3 +2995,33 @@ export function describeConstraint(constraint: ConstraintLike): string {
   }
   return `${constraint.name}: ${constraint.definition}`;
 }
+
+/**
+ * A table matched under a new name. The rename keeps every row, but it is
+ * breaking all the same: anything that names the old table as a string (a
+ * view body, a saved query, application code) stops working once it runs.
+ * The script grades its RENAME TO with this, and so does the card's pill.
+ */
+export function renamedTableSeverity(): ChangeSeverity {
+  return "breaking";
+}
+
+/**
+ * The saved connection's own name, taken from the "Name (database)" label
+ * Compare shows for it. A label with no database on the end is returned whole.
+ */
+export function connectionNameOnly(displayName: string, database: string): string {
+  const suffix = ` (${database})`;
+  const name = displayName.endsWith(suffix)
+    ? displayName.slice(0, displayName.length - suffix.length)
+    : displayName;
+  return name.trim() || database;
+}
+
+/**
+ * One end of a comparison, named so two databases with the same name can be
+ * told apart: "Production (appdb.public)".
+ */
+export function namedSchemaLabel(displayName: string, database: string, schema: string): string {
+  return `${connectionNameOnly(displayName, database)} (${database}.${schema})`;
+}
