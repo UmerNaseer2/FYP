@@ -1,14 +1,12 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { OnboardingFrame } from "@/components/onboarding/OnboardingFrame";
+import { BrandMark } from "@/components/ui/BrandMark";
 
 /**
  * The live demo, at the address the FYP poster's QR code opens.
  *
- * For now this only holds the address. The poster is printed, so /demo has to
- * answer from the day it goes out, before the demo itself is built. The plan
- * is a ready-made compare of two sample databases that anyone can try without
- * signing in.
+ * The demo itself is its own small site (three short hands-on stories, no
+ * sign-in), so this page is one button that goes there. A button rather than
+ * a redirect, so the person who scanned the code chooses to go.
  *
  * Anyone can open it (lib/public-paths.ts), signed in or not, so it must never
  * show anything that belongs to an organization or a person. It reads nothing
@@ -18,18 +16,45 @@ export const metadata: Metadata = {
   title: "Live demo | Schema Studio",
 };
 
+const DEMO_SITE = "https://schema-studio-demo.vercel.app";
+
 export default function DemoPage() {
-  // The same frame as "Your organizations": the brand at the top and one card
-  // in the middle. Nobody is signed in here, so there is no Sign out.
   return (
-    <OnboardingFrame
-      title="The live demo is coming soon"
-      lede="This page will run a ready-made compare of two sample databases, with nothing to sign in to. Until then, the home page shows what Schema Studio does."
-      signedIn={false}
+    <main
+      style={{
+        minHeight: "100dvh",
+        display: "grid",
+        placeItems: "center",
+        alignContent: "center",
+        gap: 32,
+        padding: "24px 16px",
+        background: "var(--bg)",
+        color: "var(--ink)",
+        fontFamily: "var(--sans), ui-sans-serif, system-ui",
+      }}
     >
-      <Link href="/" className="btn btn-primary">
-        Go to the home page
-      </Link>
-    </OnboardingFrame>
+      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+        <BrandMark size={40} />
+        <h1
+          style={{
+            margin: 0,
+            fontFamily: "var(--display)",
+            fontSize: 28,
+            fontWeight: 800,
+            letterSpacing: "-0.01em",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Schema Studio
+        </h1>
+      </div>
+      <a
+        href={DEMO_SITE}
+        className="btn btn-primary btn-lg"
+        style={{ minHeight: 56, padding: "0 36px", fontSize: 17 }}
+      >
+        Start the demo
+      </a>
+    </main>
   );
 }
