@@ -185,7 +185,7 @@ function SlotPicker({
       if (response.ok && Array.isArray(data?.schemas)) {
         const list: string[] = data.schemas;
         setOptions(list);
-        setSchema((previous) => pickSchemaAfterConnectionChange(previous, list));
+        setSchema((previous) => pickSchemaAfterConnectionChange(previous, list, data.ranked));
       } else {
         // The schema already chosen stays. Compare still tries it, and the
         // result says whether that database could be read at all.

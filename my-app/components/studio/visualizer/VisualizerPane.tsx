@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { bestFromAnswer } from "@/lib/schema-default";
 import dynamic from "next/dynamic";
 import { TargetPicker } from "@/components/studio/TargetPicker";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -87,8 +88,9 @@ export function VisualizerPane({
         if (Array.isArray(data?.schemas)) {
           const list: string[] = data.schemas;
           setSchemas(list);
-          // One schema leaves nothing to choose, so it is drawn straight away.
-          if (list.length === 1) setSchema((current) => (current === "" ? list[0] : current));
+          // Nothing chosen yet draws the best default straight away: a schema
+          // with tables this login can use (lib/schema-default).
+          setSchema((current) => (current !== "" && list.includes(current) ? current : bestFromAnswer(list, data.ranked)));
         } else {
           setSchemasError(data?.error ?? "Could not load schemas.");
         }

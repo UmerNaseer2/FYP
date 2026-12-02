@@ -1,6 +1,7 @@
 "use client";
 
 import "@/app/styles/atelier-deploy.css";
+import { bestFromAnswer } from "@/lib/schema-default";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { TargetPicker, type TargetChoice } from "@/components/studio/TargetPicker";
@@ -1426,16 +1427,23 @@ function DeployBody() {
     setSchemas([]);
     try {
       const res = await apiFetch(`/api/scripts/schemas?connectionId=${id}`);
-      const data = (await res.json()) as { schemas?: string[]; error?: string };
+      const data = (await res.json()) as { schemas?: string[]; ranked?: string[]; error?: string };
       if (schemasFor.current !== id) return;
       if (!res.ok || !data.schemas) {
         setSchemasError(data.error ?? "Could not load schemas from this connection.");
       } else {
         const list = data.schemas;
         setSchemas(list);
-        // One schema leaves nothing to choose, so it is picked, as Compare
-        // and Performance do.
-        if (list.length === 1) setSchema((current) => (current === "" ? list[0] : current));
+        // Nothing chosen yet takes the best default (a schema with tables this
+        // login can use), as Compare and Performance do. A link that names a
+        // schema is left to the lines below, so a missing one stays unpicked.
+        const best =
+          Array.isArray(data.ranked) && !linked.current.schema
+            ? bestFromAnswer(list, data.ranked)
+            : list.length === 1
+              ? list[0]
+              : "";
+        setSchema((current) => (current === "" ? best : current));
         const wanted = linked.current.schema;
         if (wanted && list.includes(wanted)) setSchema(wanted);
       }

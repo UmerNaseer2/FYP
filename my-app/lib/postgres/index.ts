@@ -7,7 +7,10 @@ export { POOL_MAX, getPoolForConfig } from "@/lib/postgres/pool";
 export { normalizeDefinition, stripSchemaFromExpr, withCurrentNormalization } from "@/lib/postgres/normalize";
 export {
   MANAGED_SCHEMAS,
+  SCHEMA_LIST_PARAMS,
+  SCHEMA_LIST_SQL,
   fetchSchemaNames,
+  schemaFactsFromRows,
   fetchSchemaSnapshot,
   withoutToolTables,
 } from "@/lib/postgres/snapshot";

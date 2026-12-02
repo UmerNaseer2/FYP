@@ -20,6 +20,7 @@
 // ---------------------------------------------------------------------------
 
 import Link from "next/link";
+import { bestFromAnswer } from "@/lib/schema-default";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Drawer } from "@/components/ui/Drawer";
 import { Select } from "@/components/ui/Select";
@@ -255,7 +256,8 @@ export function QuickRun(props: Props) {
           return;
         }
         setSchemas(list);
-        setSchema((picked) => (list.includes(picked) ? picked : list.length === 1 ? list[0] : list.includes("public") ? "public" : ""));
+        // A schema with tables this login can use, not an empty or locked public.
+        setSchema((picked) => (list.includes(picked) ? picked : bestFromAnswer(list, data?.ranked)));
       } catch {
         if (current) setSchemasError("Network error loading schemas.");
       }

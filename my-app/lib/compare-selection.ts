@@ -7,6 +7,8 @@
 // this file, and a database driver must never ride along with it.
 // ---------------------------------------------------------------------------
 
+import { bestFromAnswer } from "@/lib/schema-default";
+
 /**
  * The selection currently on screen: one source and an ordered list of
  * targets. It is what Save writes into a comparison set, and what "Use as
@@ -86,14 +88,18 @@ function poolerTenant(host: string, user: string | null | undefined): string {
  * Which schema a picker shows after its connection changes.
  *
  * The same name when the new database has it — dev.public to staging.public is
- * the usual move — then `public`, which nearly every database has, then the
- * first one listed. An empty list gives "", and the server picks the default
- * for an empty schema when the form is submitted.
+ * the usual move — then the list's best default (`ranked`, from the schema
+ * list answer: a schema with tables this login can use), then `public`, then
+ * the first one listed. An empty list gives "", and the server picks the
+ * default for an empty schema when the form is submitted.
  */
-export function pickSchemaAfterConnectionChange(previous: string, list: string[]): string {
+export function pickSchemaAfterConnectionChange(
+  previous: string,
+  list: string[],
+  ranked?: unknown,
+): string {
   if (previous.length > 0 && list.includes(previous)) return previous;
-  if (list.includes("public")) return "public";
-  return list[0] ?? "";
+  return bestFromAnswer(list, ranked);
 }
 
 /**

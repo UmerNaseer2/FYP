@@ -44,6 +44,7 @@ import { COMPARE_IGNORED_TABLES } from "@/lib/postgres/helpers";
 import { INTROSPECTION_TIMEOUT_MS, getPoolForConfig } from "@/lib/postgres/pool";
 import { SNAPSHOT_FORMAT_VERSION } from "@/lib/snapshot-format";
 import type { SchemaSnapshot } from "@/lib/postgres/types";
+import type { SchemaFacts } from "@/lib/schema-default";
 
 /**
  * Strip this tool's own bookkeeping out of a snapshot that was captured before
@@ -104,25 +105,53 @@ export const MANAGED_SCHEMAS = [
   "net",
 ];
 
+/**
+ * The user's schemas, with what a picker needs to choose a default: how many
+ * tables each holds (not counting this tool's own) and whether this login may
+ * use it. `$1` is MANAGED_SCHEMAS, `$2` the tool's own table names.
+ */
+export const SCHEMA_LIST_SQL = `SELECT s.schema_name,
+       pg_catalog.has_schema_privilege(s.schema_name, 'USAGE') AS usable,
+       (SELECT count(*)::int
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = s.schema_name
+           AND c.relkind IN ('r', 'p')
+           AND c.relname <> ALL($2::text[])) AS tables
+  FROM information_schema.schemata s
+ WHERE s.schema_name <> 'information_schema'
+   AND s.schema_name NOT LIKE 'pg_%'
+   AND s.schema_name <> ALL($1::text[])
+ ORDER BY s.schema_name`;
+
+export const SCHEMA_LIST_PARAMS = [MANAGED_SCHEMAS, COMPARE_IGNORED_TABLES];
+
+/** SCHEMA_LIST_SQL's rows as facts. A row without the extra columns counts as unknown. */
+export function schemaFactsFromRows(
+  rows: { schema_name: string; usable?: boolean | null; tables?: number | string | null }[]
+): SchemaFacts[] {
+  return rows.map((row) => ({
+    name: row.schema_name,
+    usable: row.usable !== false,
+    tables: Number(row.tables ?? 0) || 0,
+  }));
+}
+
 export async function fetchSchemaNames(
   cfg: ClientConfig
-): Promise<{ ok: true; data: string[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; data: string[]; facts?: SchemaFacts[] } | { ok: false; error: string }> {
   const pool = getPoolForConfig(cfg);
 
   try {
-    const result = await pool.query<{ schema_name: string }>(
-      `SELECT schema_name
-       FROM information_schema.schemata
-       WHERE schema_name <> 'information_schema'
-         AND schema_name NOT LIKE 'pg_%'
-         AND schema_name <> ALL($1::text[])
-       ORDER BY schema_name`,
-      [MANAGED_SCHEMAS]
+    const result = await pool.query<{ schema_name: string; usable?: boolean; tables?: number }>(
+      SCHEMA_LIST_SQL,
+      SCHEMA_LIST_PARAMS
     );
 
     return {
       ok: true,
       data: result.rows.map((row) => row.schema_name),
+      facts: schemaFactsFromRows(result.rows),
     };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { bestFromAnswer } from "@/lib/schema-default";
 import Link from "next/link";
 import { deployLinkQuery } from "@/lib/deploy-link";
 import { Select } from "@/components/ui/Select";
@@ -437,8 +438,13 @@ export default function ScriptEditorPage() {
         const res = await apiFetch(`/api/scripts/schemas?connectionId=${connectionId}`, { cache: "no-store" });
         const data = await res.json();
         if (!active) return;
-        if (Array.isArray(data?.schemas)) setSchemas(data.schemas);
-        else setSchemasError(data?.error ?? "Could not load schemas.");
+        if (Array.isArray(data?.schemas)) {
+          const list: string[] = data.schemas;
+          setSchemas(list);
+          // Nothing chosen yet takes the best default: a schema with tables
+          // this login can use (lib/schema-default).
+          setSchema((current) => (current !== "" && list.includes(current) ? current : bestFromAnswer(list, data.ranked)));
+        } else setSchemasError(data?.error ?? "Could not load schemas.");
       } catch {
         if (active) setSchemasError("Could not load schemas. Is the database reachable?");
       } finally {

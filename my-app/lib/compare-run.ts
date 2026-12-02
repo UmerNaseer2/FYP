@@ -35,6 +35,7 @@ import { buildPgConfig } from "@/lib/connection-config";
 import { credentialsMessage } from "@/lib/secret-store";
 import type { CompareTarget, SchemaSnapshot } from "@/lib/postgres";
 import { fetchSchemaNames, fetchSchemaSnapshot, POOL_MAX } from "@/lib/postgres";
+import { suggestPartnerSchema, suggestSchema, type SchemaFacts } from "@/lib/schema-default";
 import { mapWithLimit } from "@/lib/concurrency";
 import { compareSchemas, namedSchemaLabel, type CompareReport } from "@/lib/compare";
 import type { ChangeSeverity } from "@/lib/compare-types";
@@ -1227,34 +1228,44 @@ export async function runComparison(
 
   function schemasFor(connection: SavedConnection | null) {
     const result = connection ? schemaLists.get(keyFor(connection)) : undefined;
-    if (!result) return { options: [] as string[], error: null as string | null };
+    if (!result) {
+      return { options: [] as string[], facts: [] as SchemaFacts[], error: null as string | null };
+    }
     return result.ok
-      ? { options: result.data, error: null }
-      : { options: [] as string[], error: result.error };
+      ? {
+          options: result.data,
+          facts: result.facts ?? result.data.map((name) => ({ name })),
+          error: null,
+        }
+      : { options: [] as string[], facts: [] as SchemaFacts[], error: result.error };
   }
 
   /**
-   * Prefer what was asked for, then `public`, then whatever exists.
+   * Prefer what was asked for, then the best default (lib/schema-default: a
+   * schema with tables this login can use, `public` when it is one).
    *
-   * `avoid` names a schema this side should not land on by accident — the
-   * source's, when the target is on the same database. Without it a project
+   * `partnerOf` names the source's schema when this is a target. On the same
+   * database the target must not land on the source by accident: a project
    * with one saved connection opened Compare with both sides defaulted to the
    * same schema and rendered "0 changes · 0 tables", which reads as a finding
    * about two databases rather than what it was: the tool comparing something
-   * with itself because nobody had chosen yet. It only steers the DEFAULT — an
-   * explicitly requested schema is always honoured, including when it is the
-   * same on both sides, because that is then a choice somebody made.
+   * with itself because nobody had chosen yet. So it takes another of the
+   * source's family (students_dev against students_prod). On another database
+   * the same name is the ordinary pair (dev.public against prod.public). It
+   * only steers the DEFAULT: an explicitly requested schema is always
+   * honoured, including when it is the same on both sides, because that is
+   * then a choice somebody made.
    */
-  function resolveSchema(requested: string, options: string[], avoid?: string): string {
+  function resolveSchema(
+    requested: string,
+    info: { options: string[]; facts: SchemaFacts[] },
+    partnerOf?: { schema: string; sameDatabase: boolean },
+  ): string {
     if (requested.length > 0) return requested;
-    const candidates =
-      avoid === undefined ? options : options.filter((schema) => schema !== avoid);
-    return (
-      candidates.find((schema) => schema === "public") ??
-      candidates[0] ??
-      options[0] ??
-      "public"
-    );
+    if (info.options.length === 0) return "public";
+    if (partnerOf === undefined) return suggestSchema(info.facts);
+    if (partnerOf.sameDatabase) return suggestPartnerSchema(partnerOf.schema, info.facts);
+    return info.options.includes(partnerOf.schema) ? partnerOf.schema : suggestSchema(info.facts);
   }
 
   const requestedSourceSchema =
@@ -1263,7 +1274,7 @@ export async function runComparison(
   // A missing source keeps the schema it asked for, so picking a connection
   // again does not also lose the schema.
   const sourceSchema = sourceTarget
-    ? resolveSchema(requestedSourceSchema, sourceSchemaInfo.options)
+    ? resolveSchema(requestedSourceSchema, sourceSchemaInfo)
     : requestedSourceSchema;
   // Same host, port and database name — not the same saved entry, since two
   // entries for one database are still one database. See databaseIdentity.
@@ -1283,11 +1294,10 @@ export async function runComparison(
       schemaOptions: info.options,
       schemaListError: info.error,
       schema: slot.target
-        ? resolveSchema(
-            slot.requestedSchema,
-            info.options,
-            onSourceDatabase ? sourceSchema : undefined,
-          )
+        ? resolveSchema(slot.requestedSchema, info, {
+            schema: sourceSchema,
+            sameDatabase: onSourceDatabase,
+          })
         : slot.requestedSchema,
       onSourceDatabase,
     };

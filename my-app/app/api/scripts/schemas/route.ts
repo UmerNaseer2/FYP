@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth-guard";
 import pool, { syncMetadataTables } from "@/lib/version-db";
-import { getPoolForConfig, MANAGED_SCHEMAS } from "@/lib/postgres";
+import { getPoolForConfig, SCHEMA_LIST_PARAMS, SCHEMA_LIST_SQL, schemaFactsFromRows } from "@/lib/postgres";
+import { rankSchemas } from "@/lib/schema-default";
 import { buildPgConfig } from "@/lib/connection-config";
 import { credentialsMessage } from "@/lib/secret-store";
 
@@ -105,18 +106,16 @@ export async function GET(req: NextRequest) {
 
   try {
     // ── 3. Query user schemas — exclude Postgres + provider-managed schemas ───
-    const result = await client.query<{ schema_name: string }>(
-      `SELECT schema_name
-       FROM information_schema.schemata
-       WHERE schema_name NOT LIKE 'pg_%'
-         AND schema_name != 'information_schema'
-         AND schema_name <> ALL($1::text[])
-       ORDER BY schema_name`,
-      [MANAGED_SCHEMAS]
+    // `ranked` is the same names, best default first, so every picker opens
+    // on a schema that has tables this login can use. See lib/schema-default.
+    const result = await client.query<{ schema_name: string; usable?: boolean; tables?: number }>(
+      SCHEMA_LIST_SQL,
+      SCHEMA_LIST_PARAMS
     );
 
     return NextResponse.json({
       schemas: result.rows.map((r) => r.schema_name),
+      ranked: rankSchemas(schemaFactsFromRows(result.rows)),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { bestFromAnswer } from "@/lib/schema-default";
 import Link from "next/link";
 import { TargetPicker } from "@/components/studio/TargetPicker";
 import { ErrorNotice } from "@/components/ui/ErrorNotice";
@@ -144,10 +145,10 @@ export function PerfTargetPicker({
         // A schema carried in from another screen wins, but only if this server
         // really has it. A name from a link to a different database must not
         // be shown as selected when nothing here answers to it.
-        // `public` otherwise, because it almost always is the one being asked
-        // about.
+        // Otherwise the best default: a schema with tables this login can use,
+        // `public` when it is one (lib/schema-default).
         const wanted = initialSchema && list.includes(initialSchema) ? initialSchema : null;
-        setSchema(wanted ?? (list.includes("public") ? "public" : (list[0] ?? "")));
+        setSchema(wanted ?? bestFromAnswer(list, data.ranked));
         setSchemaPhase("ready");
       } catch {
         if (cancelled) return;

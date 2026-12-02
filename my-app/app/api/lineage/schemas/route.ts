@@ -4,6 +4,7 @@ import pool, { syncMetadataTables } from "@/lib/version-db";
 import { buildPgConfig } from "@/lib/connection-config";
 import { credentialsMessage } from "@/lib/secret-store";
 import { fetchSchemaNames } from "@/lib/postgres";
+import { rankSchemas } from "@/lib/schema-default";
 
 /**
  * GET /api/lineage/schemas?connectionId=<id>
@@ -15,7 +16,9 @@ import { fetchSchemaNames } from "@/lib/postgres";
  * /api/lineage/track), then lists schemas SSL-aware via the shared
  * introspection helper — the same one Compare uses, so both show one list.
  *
- * Returns: { schemas: string[] } on success, or { error } with a 4xx/5xx.
+ * Returns: { schemas: string[], ranked: string[] } on success (ranked is the
+ * same names, best default first; see lib/schema-default), or { error } with
+ * a 4xx/5xx.
  */
 export async function GET(request: NextRequest) {
   const gate = await requirePermission("dashboard:read", "compare:read", "performance:read");
@@ -113,5 +116,8 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({ schemas: listed.data });
+  return NextResponse.json({
+    schemas: listed.data,
+    ranked: rankSchemas(listed.facts ?? listed.data.map((name) => ({ name }))),
+  });
 }
