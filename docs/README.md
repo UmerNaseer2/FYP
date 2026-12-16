@@ -8,6 +8,7 @@ Where to read about Schema Studio, by what you want to do.
 | Run it on Supabase and Vercel instead | [`deploy/SUPABASE-VERCEL.md`](../deploy/SUPABASE-VERCEL.md) |
 | Use the app, screen by screen | [`user-manual/schema-studio-user-manual.txt`](user-manual/schema-studio-user-manual.txt) |
 | Change the code: how it is built, where things live, which files a feature touches, the rules it follows | [`DEVELOPER-MANUAL.md`](DEVELOPER-MANUAL.md) |
+| See how it fits together, drawn on five pages: the parts, one request end to end, the main flows, the tables, and how it is deployed | [`architecture/`](architecture/README.md) |
 | Know why the schema reader is raw SQL against the catalog, not an ORM or a library | [`RAW-SQL.md`](RAW-SQL.md) |
 | Run it from the source and find my way round the folders | [`my-app/README.md`](../my-app/README.md) |
 

@@ -143,6 +143,10 @@ Two rules follow from this, and the whole codebase keeps them:
   `AuthGuard` are conveniences. A route without a gate is a bug, and a test
   fails on it (section 5).
 
+The drawn version of this picture, with more detail, is in
+[`architecture/`](architecture/README.md): five A3 pages covering the system,
+one request end to end, the main flows, the tables, and the deployment.
+
 ## 2. Codebase map
 
 ### The repository

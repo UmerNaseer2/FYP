@@ -13,6 +13,7 @@ code is right and this file needs a fix.
 |---|---|
 | Install and run the finished image, with your own PostgreSQL and Microsoft sign-in (one command, `deploy/handover/setup.sh`, or step by step) | [`deploy/handover/SETUP-GUIDE.md`](../deploy/handover/SETUP-GUIDE.md) |
 | Understand the code: architecture, where each feature lives, conventions, roles, recipes | [`docs/DEVELOPER-MANUAL.md`](../docs/DEVELOPER-MANUAL.md) |
+| See the architecture drawn: the parts, the main flows, the tables, the deployment | [`docs/architecture/`](../docs/architecture/README.md) |
 | Know why the SQL is written by hand, and how older PostgreSQL is handled | [`docs/RAW-SQL.md`](../docs/RAW-SQL.md) |
 | Run it on Supabase and Vercel instead | [`deploy/SUPABASE-VERCEL.md`](../deploy/SUPABASE-VERCEL.md) |
 | Use it, screen by screen | [`docs/user-manual/schema-studio-user-manual.txt`](../docs/user-manual/schema-studio-user-manual.txt) |
