@@ -300,7 +300,7 @@ export function CompareVersionTimeline({
                   {views[which].canRetry && (
                     <>
                       {" "}
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => load(which)}>
+                      <button type="button" className="btn btn-ghost btn-xs" onClick={() => load(which)}>
                         Try again
                       </button>
                     </>

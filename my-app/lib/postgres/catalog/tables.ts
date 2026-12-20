@@ -102,7 +102,7 @@ export async function readColumns(client: PoolClient, schemaName: string): Promi
            a.attnum AS ordinal_position,
            pg_catalog.format_type(a.atttypid, a.atttypmod) AS type_display,
            NOT (a.attnotnull OR (t.typtype = 'd' AND t.typnotnull)) AS is_nullable,
-           pg_get_expr(ad.adbin, ad.adrelid) AS column_default,
+           pg_get_expr(dflt.adbin, dflt.adrelid) AS column_default,
            a.attidentity AS identity,
            a.attgenerated AS generated,
            nco.nspname AS collation_schema,
@@ -116,9 +116,9 @@ export async function readColumns(client: PoolClient, schemaName: string): Promi
           AND NOT a.attisdropped
          JOIN pg_type t
            ON t.oid = a.atttypid
-         LEFT JOIN pg_attrdef ad
-           ON ad.adrelid = cls.oid
-          AND ad.adnum = a.attnum
+         LEFT JOIN pg_attrdef dflt
+           ON dflt.adrelid = cls.oid
+          AND dflt.adnum = a.attnum
          LEFT JOIN (pg_collation co JOIN pg_namespace nco ON nco.oid = co.collnamespace)
            ON co.oid = a.attcollation
           AND (nco.nspname, co.collname) <> ('pg_catalog', 'default')

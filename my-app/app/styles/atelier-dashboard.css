@@ -177,6 +177,7 @@
 
 /* The same city as a plain table, for anyone who would rather read rows. */
 .sk-tb { margin-top: 10px; font-size: 13px; }
+.sk-tb .fold-chev { color: inherit; }
 .sk-tb summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; width: fit-content; color: var(--sky-ink-2); font-weight: 600; }
 .sk-tb-scroll { overflow-x: auto; border: 1px solid var(--sk-line); border-radius: 12px; }
 .sk-tb table { width: 100%; border-collapse: collapse; }

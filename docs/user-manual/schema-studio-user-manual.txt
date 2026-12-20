@@ -472,10 +472,10 @@ stored in the target schema's `script_patch` table:
 VERSION SYNC
 ------------
 Go to Version Sync (left sidebar). It copies the versions one schema has onto
-another that is behind, so both end up the same. A version is one script run
-by Deploy, by Quick run or by a replay here. Versions live in script groups:
-one group per Migration name, numbered v1, v2, v3. The "What is a version?"
-note on the page says the same.
+another that is behind, so the one behind catches up. A version is one script
+run by Deploy, by Quick run or by a replay here. Versions live in script
+groups: one group per Migration name, each new version numbered after the
+last. The "What is a version?" note on the page says the same.
 
   1. Under "1 · Source, the one ahead", pick a connection and a schema: the
      one that has more versions applied

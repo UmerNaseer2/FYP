@@ -261,7 +261,7 @@ export function StudioShell({ children, user }: StudioShellProps) {
   return (
     // HelpProvider holds the Help panel, so the top bar's Help button, the
     // phone drawer's Help row and the command bar open the same panel.
-    <HelpProvider>
+    <HelpProvider openPages={tourPages}>
     <div
       className="studio grid"
       style={{

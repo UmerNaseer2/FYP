@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useOrg, useOrgHref } from "@/hooks/useOrg";
 import { useUser } from "@/hooks/useUser";
+import { ChevronDownIcon } from "@/components/ui/icons";
 import { apiFetch } from "@/lib/ui/api-fetch";
 import { saveMigrationDraft } from "@/lib/versions/migration-draft";
 import { countOf } from "@/lib/ui/plural";
@@ -85,7 +86,8 @@ function ScriptChoice({
         {text.what}
       </p>
       <details className="mt-1.5">
-        <summary className="cursor-pointer text-[12px]" style={{ color: "var(--text-3)" }}>
+        <summary className="fold-sum text-[12px]" style={{ color: "var(--text-3)" }}>
+          <ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />
           Show the SQL
         </summary>
         <pre className="mono mt-1.5 overflow-auto rounded p-2 text-[11.5px] whitespace-pre-wrap" style={{ background: "var(--surface-2)" }}>

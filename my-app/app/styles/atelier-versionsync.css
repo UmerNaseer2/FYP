@@ -133,6 +133,14 @@
 }
 .vs-row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vs-row-top b { font: 600 14px/20px var(--mono); color: var(--ink); }
+/* Where each missing version falls in the run, counted across the groups. */
+.vs-row-num {
+  position: relative; flex: none; display: inline-grid; place-items: center;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: var(--r-pill);
+  border: 1px solid var(--line); background: var(--surface); color: var(--text-2);
+  font: 600 12px/1 var(--mono);
+}
+.vs-row--run .vs-row-num { border-color: var(--ink); background: var(--ink); color: var(--surface); }
 .vs-row-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
 .vs-row-meta { font-size: 12.5px; line-height: 18px; color: var(--ink-3); overflow-wrap: anywhere; }
 .vs-stopnote { font-size: 12.5px; color: var(--ink-3); }

@@ -176,7 +176,7 @@ describe("the script name", () => {
   it("says what the name groups, tied to the field", () => {
     show();
     expect(nameBox()).toHaveAccessibleDescription(
-      "This name groups versions into a script group. Save again under the same name and it becomes v2, v3. Use a new name for an unrelated change."
+      "This name groups versions into a script group. Save again under the same name and it becomes the next version. Use a new name for an unrelated change."
     );
   });
 

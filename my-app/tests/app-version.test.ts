@@ -1,4 +1,4 @@
-// The version beside the app's name, and the two packages that carry it.
+// The version under the app's name, and the two packages that carry it.
 //
 // The sidebar, the sign-in page and the landing page each said "v2.0.0" in
 // their own copy of the text, while my-app/package.json still said 0.1.0. They

@@ -6,8 +6,8 @@ export const scriptEditorHelp: HelpTopic = {
   title: "Script Editor",
   blurb: "Write a migration by hand and save it to GitHub as a numbered version.",
   flow: [
-    "Open a version",
-    "Edit and check it",
+    "Write a migration",
+    "Check it",
     "Push it to GitHub",
     "Deploy it",
   ],

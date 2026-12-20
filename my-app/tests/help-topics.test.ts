@@ -127,10 +127,10 @@ describe("help topics", () => {
 
   test("Version Sync says what a version is, and keeps its Show me anchors", () => {
     const topic = HELP_TOPICS["/versionsync"];
-    expect(topic.blurb).toBe("Copy the versions one schema has onto another that is behind, so both end up the same.");
+    expect(topic.blurb).toBe("Copy the versions one schema has onto another that is behind, so the one behind catches up.");
     expect(topic.terms.find((entry) => entry.term === "Version")?.meaning).toBe(
       "Deploy, Quick run and replays here record a version each time they run a script. " +
-        "Versions live in script groups: one group per Migration name, numbered v1, v2, v3."
+        "Versions live in script groups: one group per Migration name, each new version numbered after the last."
     );
     const targets = topic.steps.map(stepTarget).join(" ");
     for (const name of ["sync-pickers", "sync-swap", "sync-missing"]) {

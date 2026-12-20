@@ -15,6 +15,7 @@ import {
   CheckIcon,
   RefreshIcon,
   InfoIcon,
+  ChevronDownIcon,
 } from "@/components/ui/icons";
 import { HelpHint } from "@/components/ui/HelpHint";
 import { PageHeader } from "@/components/studio/PageHeader";
@@ -76,8 +77,8 @@ import "@/app/styles/atelier-versionsync.css";
 // check, and an approval where one is needed. Confirming it sends the
 // versions to /api/scripts/apply as ONE request, which runs them in ONE
 // transaction. Every run stops before the first version the route would refuse
-//, one with no stored SQL, or one that does not move its script group forward
-//, so the screen never offers a run the server is certain to turn down.
+// (one with no stored SQL, or one that does not move its script group
+// forward), so the screen never offers a run the server is certain to turn down.
 
 type Connection = {
   id: number;
@@ -337,7 +338,7 @@ async function sendReplay({
   sourceSchema: string;
   entries: LedgerEntry[];
   dryRun: boolean;
-}): Promise<ReplayOutcome & { brokenRollback?: BrokenRollback | null; rollbackToRead?: string | null }> {
+}): Promise<ReplayOutcome & { brokenRollback?: BrokenRollback | null; rollbackToRead?: string | null; failedAt?: FailedRow | null }> {
   let res: Response;
   try {
     res = await apiFetch("/api/scripts/apply", {
@@ -378,6 +379,8 @@ async function sendReplay({
     data = null;
   }
   const outcome = readReplayAnswer(res.status, data);
+  // A rolled-back run names the version it failed at, so the page can say where it stopped.
+  if (!outcome.ok && outcome.failure === "rolled-back") return { ...outcome, failedAt: failedRowOf(data) };
   // A clean dry run also tried each version's rollback. One that failed is a
   // warning beside the clean result, not a failure of the dry run.
   return dryRun && outcome.ok
@@ -404,6 +407,45 @@ function firstBrokenRollback(answer: ReplayAnswer | null): BrokenRollback | null
     return { label: scriptLabel(name, version), error: check.rollbackError };
   }
   return null;
+}
+
+type FailedRow = { scriptName: string; version: string };
+
+/** The version a rolled-back run failed at: the one row the route marks "failed". Null when it names none. */
+function failedRowOf(answer: ReplayAnswer | null): FailedRow | null {
+  const results = Array.isArray(answer?.results) ? (answer.results as unknown[]) : [];
+  for (const result of results) {
+    const row = result as { script_name?: unknown; version?: unknown; status?: unknown } | null;
+    if (row?.status === "failed" && typeof row.script_name === "string" && typeof row.version === "string") {
+      return { scriptName: row.script_name, version: row.version };
+    }
+  }
+  return null;
+}
+
+/**
+ * Where a rolled-back run stopped, in words, and the versions before it as a
+ * shorter replay. Empty when the route named no version this run held.
+ */
+function whereItFailed(
+  entries: ReadonlyArray<LedgerEntry>,
+  failedAt: FailedRow | null | undefined
+): Pick<ApplyError, "where" | "retry"> {
+  if (!failedAt) return {};
+  const at = entries.findIndex(
+    (e) => e.scriptName.trim() === failedAt.scriptName.trim() && e.version.trim() === failedAt.version.trim()
+  );
+  if (at < 0) return {};
+  const label = scriptLabel(entries[at].scriptName, entries[at].version);
+  if (at === 0) return { where: `It failed at ${label}, the first version in the run.` };
+  const before = at === 1 ? "The version" : `The ${at} versions`;
+  return {
+    where: `It failed at ${label}. ${before} before it ran without an error, then the whole run was rolled back.`,
+    retry: {
+      label: at === 1 ? "Replay the version before it" : `Replay the ${at} versions before it`,
+      entries: entries.slice(0, at),
+    },
+  };
 }
 
 /**
@@ -440,6 +482,10 @@ function placeName(connectionName: string, schema: string): string {
 type ApplyError = {
   title: string;
   detail: string;
+  /** Where a rolled-back run stopped, in words. */
+  where?: string;
+  /** The versions before the one that failed, offered as a shorter replay. */
+  retry?: { label: string; entries: LedgerEntry[] };
 };
 
 /** Ledger entries as the risk checks read them: the same fields the apply route is sent. */
@@ -632,6 +678,7 @@ export default function VersionSyncPage() {
         setApplyError({
           title: "Replay failed. None of its versions were applied",
           detail: result.error + enumNote,
+          ...whereItFailed(entries, result.failedAt),
         });
       } else {
         setApplyError({
@@ -760,7 +807,7 @@ export default function VersionSyncPage() {
               <b>What is a version?</b>
               <p>
                 Deploy, Quick run and replays here record a version each time they run a script. Versions live in
-                script groups: one group per Migration name, numbered v1, v2, v3.
+                script groups: one group per Migration name, each new version numbered after the last.
               </p>
             </div>
           </div>
@@ -939,8 +986,8 @@ function Result({
 
   const missing = diff.missing;
   const total = missing.length;
-  // The run buttons: rows 0..reachable-1 can run; the row at `reachable` (if
-  // any) is where every run stops, and the rows after it wait behind it.
+  // Replay runs rows 0..reachable-1; the row at `reachable` (if any) is where
+  // every run stops, and the rows after it wait behind it.
   const reachable = reach.runnable.length;
   const stop = reach.stoppedBefore;
   const stopLabel = stop ? scriptLabel(stop.scriptName, stop.version) : "";
@@ -948,6 +995,16 @@ function Result({
   // The one Replay button runs every version a run can reach, and only for a
   // role that may replay at all.
   const showReplay = apply.mayRun && reachable > 0;
+  const retry = apply.mayRun ? (apply.error?.retry ?? null) : null;
+  // A failed replay puts its banner above the list, out of view once the
+  // check closes. Bring it in and move focus there, so nobody is left on a
+  // page that looks unchanged.
+  const errorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!apply.error) return;
+    errorRef.current?.scrollIntoView?.({ block: "center" });
+    errorRef.current?.focus?.({ preventScroll: true });
+  }, [apply.error]);
   // The missing versions under their script group. Groups come in the order of
   // their oldest missing version, and each group's versions are oldest first.
   // `at` is the version's place in the replay order.
@@ -995,12 +1052,23 @@ function Result({
   // here. It is the usual state after Deploy or Quick run on the Target.
   const divergedCount = diff.diverged.length;
   const divergedTitle = `The Target has ${countOf(divergedCount, "version")} the Source never ran`;
+  // Would a swap let a replay copy them the other way? Only when the swapped
+  // pair has a first version a run can reach: one the Source is not already
+  // past in its script group, with stored SQL. Retired versions are not known
+  // here (they live in the other schema's folder), so the swapped page itself
+  // says if one stops the run.
+  const swapCopies = useMemo(() => {
+    if (divergedCount === 0) return false;
+    const back = diffLedgers(targetEntries, sourceEntries);
+    return reachOf(back.missing, sourceEntries, () => false).runnable.length > 0;
+  }, [divergedCount, sourceEntries, targetEntries]);
   const divergedHelp =
-    divergedCount === 1
+    (divergedCount === 1
       ? "It reached the Target through Deploy or Quick run. That is normal. Version Sync only copies " +
-        "from the Source to the Target, so it leaves this one alone. To copy it the other way, swap the two."
+        "from the Source to the Target, so it leaves this one alone."
       : "They reached the Target through Deploy or Quick run. That is normal. Version Sync only copies " +
-        "from the Source to the Target, so it leaves these alone. To copy them the other way, swap the two.";
+        "from the Source to the Target, so it leaves these alone.") +
+    (swapCopies ? ` To copy ${divergedCount === 1 ? "it" : "them"} the other way, swap the two.` : "");
 
   const sourceEmptyHelp =
     "A version is recorded each time Deploy, Quick run or a replay here runs a script. " +
@@ -1061,19 +1129,32 @@ function Result({
         </div>
       )}
       {apply.error && (
-        <div className="banner">
+        <div className="banner" role="alert" tabIndex={-1} ref={errorRef}>
           <AlertTriangleIcon size={16} className="ico" />
           <div className="body">
             <div className="title">{apply.error.title}</div>
             <div className="help mt-0.5">{apply.error.detail}</div>
+            {apply.error.where && <div className="help mt-1">{apply.error.where}</div>}
             {/* On every failure, not only an unknown one: a refusal can mean
                 the Target moved under this list (another deploy or a
                 rollback), and a list read before that offers runs that no
                 longer fit. */}
-            <button className="btn btn-secondary btn-sm mt-2" onClick={apply.onReread}>
-              <RefreshIcon size={13} />{" "}
-              Read the Target&apos;s ledger again
-            </button>
+            <div className="flex flex-wrap gap-2 mt-2">
+              {retry && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={apply.applying}
+                  onClick={() => apply.onRun(retry.entries)}
+                >
+                  {retry.label}
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={apply.onReread}>
+                <RefreshIcon size={13} />{" "}
+                Read the Target&apos;s ledger again
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1140,7 +1221,7 @@ function Result({
                 {diff.missingWithoutSql} without stored SQL
               </span>
             )}
-            <span className="vs-hist-order">oldest first</span>
+            <span className="vs-hist-order">numbered in run order</span>
           </div>
           {groups.map((group) => (
             <section key={group.name} className="vs-grp" aria-label={`Script group ${group.name}`}>
@@ -1156,6 +1237,10 @@ function Result({
                   return (
                     <li key={entryKey(e)} className={`vs-row${at < reachable ? " vs-row--run" : ""}`}>
                       <div className="vs-row-top">
+                        <span className="vs-row-num">
+                          <span className="sr-only">Run order </span>
+                          {at + 1}
+                        </span>
                         <b>{displayVersion(e.version, true)}</b>
                         <ChangeLevelPill level={normalizeChangeLevel(e.changeType)} />
                         {isRetired(e) && <span className="pill pill-drift">Retired</span>}
@@ -1166,7 +1251,7 @@ function Result({
                       </div>
                       {e.hasSql ? (
                         <details className="vs-more">
-                          <summary>Read the SQL</summary>
+                          <summary className="fold-sum"><ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />Read the SQL</summary>
                           <pre className="vs-sql">{e.sqlContent}</pre>
                         </details>
                       ) : (
@@ -1267,7 +1352,8 @@ function Result({
             </div>
             {diff.belowTarget.map((e) => (
               <details key={entryKey(e)} className="vs-more">
-                <summary>
+                <summary className="fold-sum">
+                  <ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />
                   {scriptLabel(e.scriptName, e.version)} · {changeLevelWord(e.changeType)} · the Target runs{" "}
                   {scriptLabel(e.scriptName, targetHeads.get(e.scriptName) ?? "")}
                 </summary>
@@ -1291,7 +1377,8 @@ function Result({
             {/* The stored script is one click away, for anyone who wants to read it. */}
             {diff.diverged.map((e) => (
               <details key={entryKey(e)} className="vs-more">
-                <summary>
+                <summary className="fold-sum">
+                  <ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />
                   {scriptLabel(e.scriptName, e.version)} · {changeLevelWord(e.changeType)}
                 </summary>
                 <pre className="vs-sql">
@@ -1300,9 +1387,11 @@ function Result({
               </details>
             ))}
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={apply.applying} onClick={onSwap}>
-            <VersionSyncIcon size={14} /> Swap Source and Target
-          </button>
+          {swapCopies && (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={apply.applying} onClick={onSwap}>
+              <VersionSyncIcon size={14} /> Swap Source and Target
+            </button>
+          )}
         </div>
       )}
 
@@ -1743,7 +1832,9 @@ function ReplayBody({
       detail:
         result.failure === "unknown"
           ? `${result.error} A dry run never commits, so the Target is unchanged. Try it again.`
-          : result.error,
+          : result.failure === "rolled-back"
+            ? [result.error, whereItFailed(entries, result.failedAt).where].filter(Boolean).join(" ")
+            : result.error,
     });
   }
 
@@ -1825,13 +1916,16 @@ function ReplayBody({
             const sourceLevel = normalizeChangeLevel(e.changeType);
             return (
               <details key={entryKey(e)} open={listed(e, risk.breaking) || listed(e, risk.dataLoss)}>
-                <summary>
-                  {i + 1}. <span className="mono">{scriptLabel(e.scriptName, e.version)}</span> · {recorded}
-                  {sourceLevel === "unknown"
-                    ? " (the Source recorded no level, so the Target records what its SQL reads as)"
-                    : sourceLevel !== recorded
-                      ? ` (the Source recorded ${sourceLevel}, but its SQL reads as ${recorded}, so the Target records ${recorded})`
-                      : null}
+                <summary className="fold-sum">
+                  <ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />
+                  <span>
+                    {i + 1}. <span className="mono">{scriptLabel(e.scriptName, e.version)}</span> · {recorded}
+                    {sourceLevel === "unknown"
+                      ? " (the Source recorded no level, so the Target records what its SQL reads as)"
+                      : sourceLevel !== recorded
+                        ? ` (the Source recorded ${sourceLevel}, but its SQL reads as ${recorded}, so the Target records ${recorded})`
+                        : null}
+                  </span>
                 </summary>
                 <pre className="vs-sql">{e.sqlContent}</pre>
               </details>

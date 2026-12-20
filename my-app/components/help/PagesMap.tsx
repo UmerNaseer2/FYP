@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import Link from "next/link";
-import { ChevronDownIcon } from "@/components/ui/icons";
+import { ChevronDownIcon, LockIcon } from "@/components/ui/icons";
 import { useOrgHref } from "@/hooks/useOrg";
 import { PAGES_MAP, type PagesMapEntry } from "@/lib/help";
 
@@ -11,6 +11,8 @@ type PagesMapProps = {
   startOpen?: boolean;
   /** Called when a page's name is pressed, so the Help panel can close. */
   onNavigate?: () => void;
+  /** The pages this role can open ("/deploy"). Left out, every page is a link. */
+  openPages?: ReadonlyArray<string>;
 };
 
 /**
@@ -18,17 +20,28 @@ type PagesMapProps = {
  * The main road in order, then the pages around it, each with one line on
  * what it does. The words are in lib/help/pages-map.ts.
  */
-export function PagesMap({ startOpen = false, onNavigate }: PagesMapProps) {
+export function PagesMap({ startOpen = false, onNavigate, openPages }: PagesMapProps) {
   const [isOpen, setIsOpen] = useState(startOpen);
   const bodyId = useId();
   // Links stay inside the organization the page is open in.
   const orgPath = useOrgHref();
 
-  const name = (page: PagesMapEntry) => (
-    <Link href={orgPath(page.href)} className="help-map__name" onClick={onNavigate}>
-      {page.title}
-    </Link>
-  );
+  // A page this role cannot open is plain text with a lock, not a link that
+  // lands on a refusal. The tour skips those pages the same way.
+  const name = (page: PagesMapEntry) =>
+    openPages && !openPages.includes(page.href) ? (
+      <span className="help-map__name help-map__name--locked">
+        {page.title}{" "}
+        <span className="help-map__lock">
+          <LockIcon size={13} aria-hidden="true" />
+          Not open to your role
+        </span>
+      </span>
+    ) : (
+      <Link href={orgPath(page.href)} className="help-map__name" onClick={onNavigate}>
+        {page.title}
+      </Link>
+    );
 
   return (
     <section className="help-map">

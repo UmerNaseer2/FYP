@@ -865,6 +865,33 @@ describe("versions only the Target has", () => {
     expect(screen.getByText(/^Recorded on Live, /)).toBeInTheDocument();
     expect(screen.queryByText(/the Source never ran/)).toBeNull();
   });
+
+  it("offer no swap when the Source is already past them, so a swap could copy nothing", async () => {
+    // The Target ran app_core 1.5.0, the Source never did, and the Source is
+    // already at 2.0.0. Swapped, 1.5.0 would sit below the new Target's 2.0.0,
+    // and a replay can only move a script group forward.
+    setRoutes([
+      {
+        match: "/api/versionsync/ledger",
+        body: (url: string) =>
+          url.includes("connectionId=1")
+            ? { entries: SOURCE_LEDGER }
+            : { entries: [...TARGET_LEDGER, entry("1.5.0", "2026-01-15T00:00:00Z")] },
+      },
+      ...baseRoutes(),
+    ]);
+    await pickStagingToLive();
+
+    expect(await screen.findByText("The Target has 1 version the Source never ran")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "It reached the Target through Deploy or Quick run. That is normal. Version Sync only copies " +
+          "from the Source to the Target, so it leaves this one alone."
+      )
+    ).toBeInTheDocument();
+    // Only the round button between the pickers is left.
+    expect(screen.getAllByRole("button", { name: "Swap Source and Target" })).toHaveLength(1);
+  });
 });
 
 describe("the plain words on the page", () => {
@@ -886,7 +913,7 @@ describe("the plain words on the page", () => {
     expect(
       screen.getByText(
         "Deploy, Quick run and replays here record a version each time they run a script. Versions live in " +
-          "script groups: one group per Migration name, numbered v1, v2, v3."
+          "script groups: one group per Migration name, each new version numbered after the last."
       )
     ).toBeInTheDocument();
   });
@@ -939,11 +966,11 @@ describe("the missing list", () => {
     ])
   );
 
-  it("puts each version under its script group, oldest first, and says where it was recorded", async () => {
+  it("puts each version under its script group, numbered in run order, and says where it was recorded", async () => {
     await pickStagingToLive();
 
     expect(await screen.findByRole("heading", { name: "Missing on the Target (3)" })).toBeInTheDocument();
-    expect(screen.getByText("oldest first")).toBeInTheDocument();
+    expect(screen.getByText("numbered in run order")).toBeInTheDocument();
 
     const core = screen.getByRole("region", { name: "Script group app_core" });
     expect(within(core).getByText("2 missing")).toBeInTheDocument();
@@ -955,6 +982,80 @@ describe("the missing list", () => {
     expect(within(emails).getByText("1 missing")).toBeInTheDocument();
     expect(within(emails).getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getAllByText(/^Recorded on Staging, /)).toHaveLength(3);
+    // Numbered in run order across the groups: app_core runs first and last.
+    const order = (region: HTMLElement) =>
+      within(region).getAllByRole("listitem").map((row) => row.querySelector(".vs-row-num")?.textContent);
+    expect(order(core)).toEqual(["Run order 1", "Run order 3"]);
+    expect(order(emails)).toEqual(["Run order 2"]);
+  });
+
+  /** An apply route that ran all three in one transaction and rolled it back at app_core `failedAt`. */
+  function failingReplayRoutes(failedAt: string) {
+    const run = [
+      { script_name: "app_core", version: "2.0.0" },
+      { script_name: "customer_emails", version: "1.0.0" },
+      { script_name: "app_core", version: "3.0.0" },
+    ];
+    const error = 'column "email" of relation "customers" already exists';
+    setRoutes([
+      {
+        match: "/api/scripts/apply",
+        method: "POST",
+        status: 500,
+        body: {
+          success: false,
+          dryRun: false,
+          error,
+          results: run.map((row) =>
+            row.script_name === "app_core" && row.version === failedAt
+              ? { ...row, status: "failed", error }
+              : { ...row, status: "skipped" }
+          ),
+        },
+      },
+      {
+        match: "/api/versionsync/ledger",
+        body: (url: string) =>
+          url.includes("connectionId=1") ? { entries: AHEAD } : { entries: TARGET_LEDGER },
+      },
+      ...baseRoutes(),
+      { match: /\/api\/deploy\/approvals\?/, method: "GET", body: { approvals: [] } },
+    ]);
+  }
+
+  /** Replays all three from the page and confirms in the check. */
+  async function replayAllThree() {
+    await pickStagingToLive();
+    fireEvent.click(await screen.findByRole("button", { name: "Replay 3 versions" }));
+    const check = await screen.findByRole("dialog");
+    const replay = within(check).getByRole("button", { name: "Replay 3 versions" });
+    await waitFor(() => expect(replay).toBeEnabled());
+    fireEvent.click(replay);
+  }
+
+  it("says which version a failed replay stopped at and offers the versions before it", async () => {
+    failingReplayRoutes("3.0.0");
+    await replayAllThree();
+
+    expect(
+      await screen.findByText(
+        "It failed at app_core v3.0.0. The 2 versions before it ran without an error, then the whole run was rolled back."
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Replay failed. None of its versions were applied");
+
+    fireEvent.click(screen.getByRole("button", { name: "Replay the 2 versions before it" }));
+    const check = await screen.findByRole("dialog");
+    expect(within(check).getByRole("button", { name: "Replay 2 versions" })).toBeInTheDocument();
+  });
+
+  it("offers no shorter replay when the first version failed", async () => {
+    failingReplayRoutes("2.0.0");
+    await replayAllThree();
+
+    expect(await screen.findByText("It failed at app_core v2.0.0, the first version in the run.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /before it$/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Read the Target's ledger again" })).toBeInTheDocument();
   });
 
   it("replays all of them with one button, in the order the Source ran them", async () => {

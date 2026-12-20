@@ -478,6 +478,8 @@ body {
 /* An icon-only ghost button, such as a close X, stays bare: the icon is its shape. */
 .btn-ghost.btn-icon { background:transparent; border-color:transparent; }
 .btn-ghost.btn-icon:not([disabled]):hover { background:var(--surface-3); color:var(--text); }
+/* A disabled icon button stays bare on hover too. Without this, .btn-ghost[disabled]:hover paints a grey disc behind it. */
+.btn-ghost.btn-icon[disabled]:hover { background:transparent; border-color:transparent; }
 
 /* ——— Cards / surfaces ———
    Atelier cards float on the paper with a soft lift instead of a hard border
@@ -1707,6 +1709,13 @@ summary.obj-header::-webkit-details-marker { display:none; }
 .brand .a { animation:sq-a var(--dur-4) var(--ease-out) backwards; }
 .brand .b { animation:sq-b var(--dur-4) var(--ease-out) 60ms backwards; }
 .brand-name { white-space:nowrap; }
+/* In the sidebar the version sits under the name, so the logo, the name and
+   the fold button all fit at every width. A longer name ends in an ellipsis
+   instead of pushing the fold button past the edge. */
+.side .brand { gap:8px; }
+.side .brand > svg { flex:none; }
+.brand-text { display:flex; flex-direction:column; min-width:0; }
+.side .brand-name { font-size:16px; line-height:1.15; overflow:hidden; text-overflow:ellipsis; }
 .brand-v { margin-top:3px; font-size:10.5px; font-weight:500; letter-spacing:0; color:var(--ink-3); }
 .sb-fold { margin-left:auto; width:28px; height:28px; flex:none; display:grid; place-items:center; border-radius:999px;
            color:var(--ink-3); cursor:pointer; transition:background var(--dur-1) ease, color var(--dur-1) ease; }
@@ -2049,3 +2058,17 @@ html[data-intro="landing"] #main-content { animation:bt-rise 640ms var(--ease-ou
 /* The tour's kicker now names the page too ("Migration › Compare & Author"),
    so on a narrow card the words may wrap. The "6 of 9" count never does. */
 .tr-k em { flex: none; white-space: nowrap; }
+
+/* The lock line under a "View on GitHub" link, on Compare and in the Script
+   Editor. It lives here so it loads on every page. */
+.repo-hint { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; font-size: 12.5px; line-height: 18px; color: var(--text-2); }
+.repo-hint > svg { flex: none; margin-top: 2px; }
+
+/* Every row that folds out starts with the same chevron. It points right
+   while the row is closed and down while it is open, so the row reads as
+   something to click. .fold-sum hides the browser's own triangle. */
+.fold-sum { list-style:none; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.fold-sum::-webkit-details-marker { display:none; }
+.fold-chev { flex:none; color:var(--text-2); transform:rotate(-90deg); transition:transform .15s ease; }
+details[open] > summary > .fold-chev { transform:none; }
+@media (prefers-reduced-motion: reduce) { .fold-chev { transition:none; } }

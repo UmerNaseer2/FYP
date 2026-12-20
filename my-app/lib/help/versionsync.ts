@@ -4,7 +4,7 @@ import type { HelpTopic } from "./types";
 /** Help for Version Sync. Shown in the Help panel; the blurb is the page header's one line. */
 export const versionsyncHelp: HelpTopic = {
   title: "Version Sync",
-  blurb: "Copy the versions one schema has onto another that is behind, so both end up the same.",
+  blurb: "Copy the versions one schema has onto another that is behind, so the one behind catches up.",
   flow: [
     "Pick the one ahead",
     "Pick the one behind",
@@ -29,7 +29,7 @@ export const versionsyncHelp: HelpTopic = {
     {
       term: "Version",
       meaning:
-        "Deploy, Quick run and replays here record a version each time they run a script. Versions live in script groups: one group per Migration name, numbered v1, v2, v3.",
+        "Deploy, Quick run and replays here record a version each time they run a script. Versions live in script groups: one group per Migration name, each new version numbered after the last.",
     },
     {
       term: "Script group",
@@ -40,7 +40,7 @@ export const versionsyncHelp: HelpTopic = {
     {
       term: "Replay",
       meaning:
-        "Running the missing versions on the Target, oldest first, in one transaction: all of them or none. Each version is then recorded on the Target, just as a Deploy run records it.",
+        "Running the missing versions on the Target, oldest first, in one transaction: all of them or none. The one exception is a new enum value: PostgreSQL adds it before the transaction opens, so it stays even when the run fails. Each version is then recorded on the Target, just as a Deploy run records it.",
     },
     {
       term: "Dry run",

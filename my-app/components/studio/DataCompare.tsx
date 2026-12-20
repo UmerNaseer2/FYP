@@ -4,7 +4,7 @@ import {
   type TableDataCompare,
 } from "@/lib/compare/data-summary";
 import { describeSample, type RowSample } from "@/lib/compare/sample";
-import { AlertTriangleIcon } from "@/components/ui/icons";
+import { AlertTriangleIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { dropModeFrom, SummaryHint } from "@/components/studio/DiffReport";
 import { plural } from "@/lib/ui/plural";
 
@@ -251,6 +251,7 @@ function TablePicker({
   return (
     <details className="panel" open={chosen.size > 0}>
       <summary className="obj-header px-3.5 py-2.5">
+        <ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />
         <span className="section-title">
           {chosen.size === 0
             ? "Reading every table"
@@ -567,6 +568,7 @@ export function DataCompare({
         {identical.length > 0 && (
           <details className="obj-group">
             <summary className="obj-header">
+              <ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />
               <span className="section-title">
                 {identical.length} {plural(identical.length, "table", "tables")}{" "}
                 {plural(identical.length, "holds", "hold")} identical rows

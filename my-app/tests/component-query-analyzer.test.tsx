@@ -237,20 +237,23 @@ describe("starting from a table", () => {
     expect(chip).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(chip);
-    expect(screen.getByLabelText("Query")).toHaveValue("SELECT * FROM public.orders LIMIT 100;");
+    expect(screen.getByLabelText("Query")).toHaveValue('SELECT * FROM "public"."orders" LIMIT 100;');
     expect(chip).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "customers" })).toHaveAttribute("aria-pressed", "false");
     // Filling the box sends nothing: the reader still presses Analyse.
     expect(analyses()).toEqual([]);
     expect(screen.getByRole("button", { name: "Analyse" })).toBeEnabled();
 
-    // Typing over it is no longer that table's starter query.
+    // A query of the reader's own sends the chips away; an empty box brings them back.
     fireEvent.change(screen.getByLabelText("Query"), { target: { value: SQL } });
-    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(startRow()).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Query"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "orders" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("quotes a name that needs it", () => {
-    expect(tableQuery("public", "orders")).toBe("SELECT * FROM public.orders LIMIT 100;");
+    expect(tableQuery("public", "orders")).toBe('SELECT * FROM "public"."orders" LIMIT 100;');
+    expect(tableQuery("user", "order")).toBe('SELECT * FROM "user"."order" LIMIT 100;');
     expect(tableQuery("Sales", "Order Items")).toBe('SELECT * FROM "Sales"."Order Items" LIMIT 100;');
   });
 
@@ -304,7 +307,7 @@ describe("starting from a table", () => {
     expect(screen.queryByRole("button", { name: "orders" })).not.toBeInTheDocument();
 
     fireEvent.click(chip);
-    expect(screen.getByLabelText("Query")).toHaveValue("SELECT * FROM reports.monthly LIMIT 100;");
+    expect(screen.getByLabelText("Query")).toHaveValue('SELECT * FROM "reports"."monthly" LIMIT 100;');
     expect(fetchCalls.map((call) => call.url)).toEqual([
       "/api/schema/snapshot?connectionId=1&schema=public",
       "/api/schema/snapshot?connectionId=1&schema=reports",

@@ -167,6 +167,29 @@ describe("How the pages fit together fold in Help", () => {
     fireEvent.click(link);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  test("a page this role cannot open is plain text with a lock, not a link", () => {
+    mockPathname = "/acme/studio";
+    render(
+      <OrgContext.Provider value={{ slug: "acme", name: "Acme" }}>
+        <HelpProvider openPages={["/studio", "/connections", "/compare", "/script-editor", "/history", "/requests"]}>
+          <HelpButton />
+        </HelpProvider>
+      </OrgContext.Provider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Help" }));
+    const panel = screen.getByRole("dialog");
+
+    const road = within(panel).getByRole("list", { name: "The main road" });
+    expect(within(road).getByRole("link", { name: "Connections" }).getAttribute("href")).toBe("/acme/connections");
+    expect(within(road).queryByRole("link", { name: "Deploy" })).toBeNull();
+    expect(within(road).getAllByRole("listitem")[3].textContent).toBe(
+      `4Deploy Not open to your role${PAGES_MAP.road[3].line}`
+    );
+    const around = within(panel).getByRole("list", { name: "Around it" });
+    expect(within(around).queryByRole("link", { name: "Version Sync" })).toBeNull();
+    expect(within(around).getByRole("link", { name: "History" })).toBeTruthy();
+  });
 });
 
 describe("Show me links in Help", () => {

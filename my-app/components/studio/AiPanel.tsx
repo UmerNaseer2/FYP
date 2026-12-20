@@ -165,10 +165,10 @@ export function RateButtons({ rated, onRate }: { rated: 1 | -1 | null; onRate: (
   return (
     <span className="flex items-center gap-1">
       <span>Helpful?</span>
-      <button type="button" className="btn btn-ghost px-2 py-0.5" aria-pressed={rated === 1} onClick={() => onRate(1)}>
+      <button type="button" className="btn btn-ghost btn-xs" aria-pressed={rated === 1} onClick={() => onRate(1)}>
         Yes
       </button>
-      <button type="button" className="btn btn-ghost px-2 py-0.5" aria-pressed={rated === -1} onClick={() => onRate(-1)}>
+      <button type="button" className="btn btn-ghost btn-xs" aria-pressed={rated === -1} onClick={() => onRate(-1)}>
         No
       </button>
     </span>

@@ -827,7 +827,7 @@ export function MigrationWorkbench({
                 says what the name does. */}
             <p id={`${fieldId}-name-help`} className="help mt-1">
               This name groups versions into a script group. Save again under the same name and it
-              becomes v2, v3. Use a new name for an unrelated change.
+              becomes the next version. Use a new name for an unrelated change.
             </p>
             {/* The name the file is really saved under, whenever it is not
                 exactly what was typed. */}

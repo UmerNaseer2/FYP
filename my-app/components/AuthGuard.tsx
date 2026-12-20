@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AskAdmin } from "@/components/studio/AskAdmin";
 import { useUser } from "@/hooks/useUser";
+import { loginHref } from "@/lib/auth/callback-url";
 import { signOutEverywhere } from "@/lib/auth/sign-out";
 import {
   isAdminOnly,
@@ -60,7 +61,9 @@ export default function AuthGuard({
     // With the bypass on there is always a user (useUser stands one in), so
     // this only ever sends someone to sign in when sign-in is real.
     if (!loading && !user) {
-      router.push("/login");
+      // Carry the page along, so signing in again (after the 8-hour limit,
+      // say) lands them back where they were.
+      router.push(loginHref(window.location.pathname + window.location.search));
     }
   }, [user, loading, router]);
 

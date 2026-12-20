@@ -41,6 +41,8 @@
 .help-flow__track { margin-top: 12px; height: 3px; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; }
 .help-flow__bar { height: 3px; width: 100%; border-radius: var(--r-pill); background: var(--accent);
   animation: help-grow 8s linear infinite; }
+/* Hold the loop still while the pointer or the keyboard focus is in it, so a step can be read at its own pace. */
+.help-flow:hover *, .help-flow:focus-within *, .help-map:hover *, .help-map:focus-within * { animation-play-state: paused; }
 
 @keyframes help-lit {
   0%, 22% { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
@@ -81,6 +83,10 @@
 a.help-map__name { text-decoration: underline; text-underline-offset: 3px; border-radius: 4px; }
 a.help-map__name:hover { color: var(--accent-ink); }
 a.help-map__name:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* A page this role cannot open: plain text and a lock note, not a link. */
+.help-map__name--locked { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; color: var(--text-3); }
+.help-map__lock { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--surface-2); font-weight: 500; font-size: 11.5px; line-height: 18px; color: var(--text-2); }
+.help-map__lock > svg { flex: none; }
 
 /* Less motion asked for: everything stands still, and nothing is lost. */
 @media (prefers-reduced-motion: reduce) {

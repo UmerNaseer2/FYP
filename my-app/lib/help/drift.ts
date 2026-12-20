@@ -7,7 +7,7 @@ export const driftHelp: HelpTopic = {
   blurb: "Changes nobody shipped. See what changed outside a deploy, then decide what to do.",
   flow: [
     "Track a schema. Its structure today becomes the baseline.",
-    "Studio checks the live schema on a schedule.",
+    "Check it now, or on a schedule you set.",
     "It flags anything that changed outside Deploy.",
     "You acknowledge it, re-baseline, or fix it in Compare.",
   ],

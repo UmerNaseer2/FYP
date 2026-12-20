@@ -74,9 +74,13 @@ export function StudioSidebar({
           </button>
         ) : (
           <div className="brand">
-            <BrandMark size={30} data-intro-target="" />
-            <span className="brand-name">Schema Studio</span>
-            <span className="brand-v mono">v{APP_VERSION}</span>
+            <BrandMark size={28} data-intro-target="" />
+            {/* The version sits under the name, so the logo, the name and the
+                fold button all fit in the sidebar at every width. */}
+            <span className="brand-text">
+              <span className="brand-name">Schema Studio</span>
+              <span className="brand-v mono">v{APP_VERSION}</span>
+            </span>
             <button
               type="button"
               className="sb-fold"

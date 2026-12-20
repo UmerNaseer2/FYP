@@ -7,7 +7,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { APP_VERSION } from "@/lib/ui/app-version";
 import { safeCallbackUrl, wantsAccountPicker } from "@/lib/auth/callback-url";
 import { resetIntro } from "@/lib/ui/intro";
-import { SunIcon, MoonIcon, LockIcon, AlertCircleIcon, ChevronLeftIcon } from "@/components/ui/icons";
+import { SunIcon, MoonIcon, LockIcon, AlertCircleIcon, ChevronLeftIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { BrandMark } from "@/components/ui/BrandMark";
 import "../styles/atelier-signin.css";
 
@@ -284,7 +284,7 @@ export default function LoginPage() {
                         Nothing is wrong with your account. Whoever runs this server needs to finish setting up sign-in.
                       </p>
                       <details className="notice__tech">
-                        <summary>Technical details</summary>
+                        <summary className="fold-sum"><ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />Technical details</summary>
                           <p>
                             This server has no sign-in credentials. Set
                             NEXTAUTH_SECRET to a random value of its own (the
@@ -356,7 +356,7 @@ export default function LoginPage() {
                       </p>
                       {errorTech && (
                         <details className="notice__tech">
-                          <summary>Technical details</summary>
+                          <summary className="fold-sum"><ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />Technical details</summary>
                           <p>{errorTech}</p>
                         </details>
                       )}

@@ -83,9 +83,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
      * The token must never be trusted for access. It once was, as a fallback,
      * and that handed a deleted user their old role back: demote an admin to
      * viewer, delete them, and the lookup found no profile, so the app fell
-     * back to what the 30-day sign-in token still said, which was whatever
+     * back to what the sign-in token still said, which was whatever
      * they were when they signed in. Admin. The token is a copy of an answer
-     * from up to a month ago. Someone with no membership now gets "not a
+     * from when they signed in, up to 8 hours ago. Someone with no membership now gets "not a
      * member" from every gate, whatever their token says.
      */
     session({ session, token }) {

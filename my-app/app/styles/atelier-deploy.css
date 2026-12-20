@@ -96,6 +96,11 @@
 .dp-tl-list summary { display:inline-flex; align-items:center; gap:6px; min-height:32px; cursor:pointer;
                       font:600 13px/1 var(--sans); color:var(--ink-2); }
 .dp-tl-list summary:hover { color:var(--ink); }
+/* Like every fold-out: the chevron points right while closed, down while open. */
+.dp-tl-list > summary { list-style:none; }
+.dp-tl-list > summary::-webkit-details-marker { display:none; }
+.dp-tl-list > summary svg { flex:none; transform:rotate(-90deg); transition:transform var(--dur-2) var(--ease-out); }
+.dp-tl-list[open] > summary svg { transform:none; }
 
 /* Rows of history (attempts, rollbacks, rollback steps) */
 .dp-hist { padding:9px 0; border-top:1px solid var(--line); }

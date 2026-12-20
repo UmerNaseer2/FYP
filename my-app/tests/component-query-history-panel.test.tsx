@@ -538,6 +538,21 @@ describe("changing the question", () => {
     expect(requests()[1].url).toContain("days=90");
   });
 
+  it("marks the window on show as pressed, the same pills as Schema trends", async () => {
+    show();
+
+    await listed();
+    expect(screen.getByRole("button", { name: "30 days" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "7 days" })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "90 days" }));
+
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "90 days" })).toHaveAttribute("aria-pressed", "true")
+    );
+    expect(screen.getByRole("button", { name: "30 days" })).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("keeps the picked baseline when only the window changes", async () => {
     setRoutes(answers(historyView({ fingerprint: FINGERPRINT, comparison: COMPARISON, baselineId: 2 })));
     show(TARGET, FINGERPRINT);

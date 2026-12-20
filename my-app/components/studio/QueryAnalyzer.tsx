@@ -96,19 +96,14 @@ function starterQuery(table: string | null): string {
 /** How many "Start from a table" chips are shown at most. */
 const MAX_TABLE_CHIPS = 8;
 
-/** A name PostgreSQL reads the same with or without quotes around it. */
-const PLAIN_NAME = /^[a-z_][a-z0-9_]*$/;
-
-function plainOrQuoted(name: string): string {
-  return PLAIN_NAME.test(name) ? name : quoteIdent(name);
-}
-
 /**
  * What a "Start from a table" chip puts in the editor: a query that only
- * reads, and stops at 100 rows. SELECT * FROM public.orders LIMIT 100;
+ * reads, and stops at 100 rows. SELECT * FROM "public"."orders" LIMIT 100;
  */
 export function tableQuery(schema: string, table: string): string {
-  return `SELECT * FROM ${plainOrQuoted(schema)}.${plainOrQuoted(table)} LIMIT 100;`;
+  // Always quoted: a schema called "user" or "order" is a reserved word, and
+  // left bare it would not parse.
+  return `SELECT * FROM ${qualifiedName(schema, table)} LIMIT 100;`;
 }
 
 /** The chosen schema's table names, and the `connectionId schema` they belong to. */
@@ -194,6 +189,13 @@ export function QueryAnalyzer({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [filter, setFilter] = useState<FilterKey>("all");
   const tableNames = useTableNames(target);
+  // The chips are for a reader with no query of their own. They show while
+  // the box is empty, holds only comment lines, or holds one of them, and
+  // step aside once the reader writes a query.
+  const starters = target ? tableNames.map((name) => tableQuery(target.schema, name)) : [];
+  const boxIsFree =
+    starters.includes(sql) ||
+    sql.split("\n").every((line) => line.trim() === "" || line.trim().startsWith("--"));
 
   // "" when no target is picked. analyse() refuses to run without one, so a
   // stored key is never "" and an empty picker therefore matches nothing.
@@ -301,12 +303,13 @@ export function QueryAnalyzer({
         />
 
         {/* For someone with no query of their own: one press writes a starter
-            query that only reads. Hidden when there are no tables to offer. */}
-        {tableNames.length > 0 && (
+            query that only reads. Hidden when there are no tables to offer,
+            and once the box holds a query of the reader's own. */}
+        {tableNames.length > 0 && boxIsFree && (
           <div className="pf-start" role="group" aria-label="Start from a table">
             <span>No query to hand? Start from a table:</span>
-            {tableNames.map((name) => {
-              const starter = tableQuery(target.schema, name);
+            {tableNames.map((name, index) => {
+              const starter = starters[index];
               return (
                 <button
                   key={name}

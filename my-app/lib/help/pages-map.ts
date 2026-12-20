@@ -19,7 +19,7 @@ export const PAGES_MAP: { road: PagesMapEntry[]; around: PagesMapEntry[] } = {
     { href: "/versionsync", title: "Version Sync", line: "Copy versions to a schema that is behind." },
     { href: "/drift", title: "Drift", line: "Spot changes nobody shipped." },
     { href: "/performance", title: "Performance", line: "Find slow spots. No query needed." },
-    { href: "/history", title: "History", line: "Everything that ran, in one list." },
+    { href: "/history", title: "History", line: "Every drift check, in one list." },
     { href: "/requests", title: "Requests", line: "Ask for a step your role does not allow." },
   ],
 };

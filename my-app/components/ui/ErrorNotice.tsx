@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useOrgHref } from "@/hooks/useOrg";
 import { describeError } from "@/lib/ui/friendly-error";
-import { AlertCircleIcon, LockIcon } from "./icons";
+import { AlertCircleIcon, LockIcon, ChevronDownIcon } from "./icons";
 
 type ErrorNoticeProps = {
   /** The message the API sent back. Nothing renders when it is empty. */
@@ -86,7 +86,7 @@ export function ErrorNotice({
         )}
         {info.technical && (
           <details className="notice__tech">
-            <summary>Technical details</summary>
+            <summary className="fold-sum"><ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />Technical details</summary>
             <p>{info.technical}</p>
           </details>
         )}

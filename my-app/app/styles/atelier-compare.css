@@ -488,7 +488,3 @@
 
 /* "Deleted …" beside Saved comparisons, when the save row is not on the page. */
 .cp-saved__done { margin-left: 10px; font-size: 12.5px; color: var(--text-3); }
-
-/* The private repository line under "View on GitHub" (PrivateRepoHint). */
-.repo-hint { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; font-size: 12.5px; line-height: 18px; color: var(--text-2); }
-.repo-hint > svg { flex: none; margin-top: 2px; }

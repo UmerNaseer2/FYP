@@ -8,7 +8,7 @@ export const connectionsHelp: HelpTopic = {
   flow: [
     "Add a database",
     "Test it",
-    "Pick its schemas",
+    "Save it",
     "Use it on every page",
   ],
   purpose:

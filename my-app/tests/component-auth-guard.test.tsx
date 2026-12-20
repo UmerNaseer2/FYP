@@ -104,11 +104,23 @@ describe("before next-auth has answered", () => {
 });
 
 describe("nobody signed in", () => {
-  it("sends them to /login", () => {
+  it("sends them to /login, with the page to come back to", () => {
     setUser(null);
     show();
 
-    expect(routerCalls.push).toEqual(["/login"]);
+    expect(routerCalls.push).toEqual(["/login?callbackUrl=%2F"]);
+  });
+
+  it("carries the page they were on, so signing in again lands them back there", () => {
+    window.history.pushState({}, "", "/swinburne-fyp/deploy?group=orders");
+    try {
+      setUser(null);
+      show();
+
+      expect(routerCalls.push).toEqual(["/login?callbackUrl=%2Fswinburne-fyp%2Fdeploy%3Fgroup%3Dorders"]);
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
   });
 
   it("renders nothing at all while it does", () => {

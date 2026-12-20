@@ -35,7 +35,7 @@ import { useUser } from "@/hooks/useUser";
 import { refusalMessage, refusalMessageForAll, type PermissionKey } from "@/lib/roles/permissions";
 import { STATUS_ORDER, statusLook, type StatusKey } from "@/lib/ui/status-look";
 import { displayVersion } from "@/lib/versions/timeline";
-import { CheckIcon, AlertCircleIcon, RefreshIcon, PlusIcon, InfoIcon } from "@/components/ui/icons";
+import { CheckIcon, AlertCircleIcon, RefreshIcon, PlusIcon, InfoIcon, ChevronDownIcon } from "@/components/ui/icons";
 import { apiFetch } from "@/lib/ui/api-fetch";
 import { statusLine } from "./status-line";
 
@@ -837,7 +837,7 @@ export default function DashboardPage() {
                 </p>
 
                 <details className="sk-tb">
-                  <summary>Show as a table</summary>
+                  <summary className="fold-sum"><ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />Show as a table</summary>
                   <div className="sk-tb-scroll">
                     <table>
                       <thead>

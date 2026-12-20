@@ -4,7 +4,7 @@
 // to re-read the role from the database on every session read, so that
 // demoting somebody took effect at once instead of waiting for their token to
 // expire. But when the lookup came back empty it fell back to `token.role`,
-// and the token is a copy of the answer from up to thirty days ago. Demote an
+// and the token is a copy of the answer from when they signed in, up to 8 hours ago. Demote an
 // admin to viewer, delete them, and the fallback handed back the role they
 // signed in with: admin.
 //

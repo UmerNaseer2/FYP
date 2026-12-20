@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { PrivateRepoHint } from "@/components/studio/PrivateRepoHint";
 import { deployLinkQuery } from "@/lib/deploy/link";
 import { Select } from "@/components/ui/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -1783,9 +1784,14 @@ export default function ScriptEditorPage() {
                         {saveResult.kind === "ok" && saveResult.note && <span>{saveResult.note}</span>}
                         {saveResult.kind === "partial" && <span>{saveResult.rollbackError}</span>}
                         {saveResult.kind !== "err" && saveResult.url && (
-                          <a href={saveResult.url} target="_blank" rel="noopener noreferrer">
-                            View the file on GitHub →
-                          </a>
+                          <>
+                            <a href={saveResult.url} target="_blank" rel="noopener noreferrer">
+                              View the file on GitHub →
+                            </a>
+                            {/* A private repository shows Page not found to anyone
+                                not signed in to GitHub with access to it. */}
+                            <PrivateRepoHint />
+                          </>
                         )}
                         {/* Saving publishes the version to the registry; it does not
                             run it anywhere. Without this line the obvious reading of

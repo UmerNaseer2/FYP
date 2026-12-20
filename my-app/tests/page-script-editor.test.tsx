@@ -584,6 +584,9 @@ describe("after a save", () => {
     expect(
       await within(outcome).findByText("v1.0.0 saved to shop/public/add_invoices on GitHub, with its rollback.")
     ).toBeInTheDocument();
+    // The lock line sits under the GitHub link: a private repository shows Page not found.
+    expect(within(outcome).getByRole("link", { name: "View the file on GitHub →" })).toBeInTheDocument();
+    expect(within(outcome).getByText(/^Private repository\? GitHub shows Page not found/)).toBeInTheDocument();
     // Focus goes to the result, not to the top of the page.
     expect(outcome).toHaveFocus();
     const push = fetchCalls.find((c) => c.url.includes("/api/github/push"));

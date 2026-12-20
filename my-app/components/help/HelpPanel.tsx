@@ -38,7 +38,14 @@ export function useHelp(): HelpControls | null {
   return useContext(HelpContext);
 }
 
-export function HelpProvider({ children }: { children: ReactNode }) {
+export function HelpProvider({
+  children,
+  openPages,
+}: {
+  children: ReactNode;
+  /** The pages this person's role can open ("/deploy"), so the map marks the rest. Left out, every page is a link. */
+  openPages?: ReadonlyArray<string>;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname() ?? "/";
   const topic = helpForPath(pathname);
@@ -65,6 +72,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
           onShowMe={showMe}
           mapStartsOpen={topic === helpForPage(PAGES_MAP_OPEN_ON)}
           onNavigate={close}
+          openPages={openPages}
         />
       </Drawer>
       {shown &&
@@ -98,10 +106,18 @@ type HelpTopicViewProps = {
   mapStartsOpen?: boolean;
   /** Called when a page's name on the map is pressed. */
   onNavigate?: () => void;
+  /** The pages this role can open; the map marks the rest. Left out, every page is a link. */
+  openPages?: ReadonlyArray<string>;
 };
 
 /** One page's help, laid out in the same parts, in the same order, on every page. */
-export function HelpTopicView({ topic, onShowMe, mapStartsOpen = false, onNavigate }: HelpTopicViewProps) {
+export function HelpTopicView({
+  topic,
+  onShowMe,
+  mapStartsOpen = false,
+  onNavigate,
+  openPages,
+}: HelpTopicViewProps) {
   // The controls that are on the page right now, by selector. Looked up once,
   // when the panel opens, so a step about a control that is not there (another
   // tab, or a button this role does not get) has no link to nowhere.
@@ -192,7 +208,7 @@ export function HelpTopicView({ topic, onShowMe, mapStartsOpen = false, onNaviga
       )}
 
       {/* Keyed by the page, so the fold goes back to its start on another page. */}
-      <PagesMap key={topic.title} startOpen={mapStartsOpen} onNavigate={onNavigate} />
+      <PagesMap key={topic.title} startOpen={mapStartsOpen} onNavigate={onNavigate} openPages={openPages} />
     </div>
   );
 }

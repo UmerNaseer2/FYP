@@ -455,17 +455,27 @@ function TrendChart({
     <Card className="p-4 space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="pf-h">Median time per day</div>
-        <div className="flex items-center gap-1">
-          {WINDOWS.map((w) => (
-            <button
-              key={w.days}
-              type="button"
-              className={`btn btn-sm ${days === w.days ? "btn-secondary" : "btn-ghost"}`}
-              onClick={() => onDays(w.days)}
-            >
-              {w.label}
-            </button>
-          ))}
+        {/* The same pills as Schema trends, the chosen window pressed. */}
+        <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Days to show">
+          {WINDOWS.map((w) => {
+            const active = days === w.days;
+            return (
+              <button
+                key={w.days}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onDays(w.days)}
+                className="text-[12.5px] px-2.5 py-1 rounded-md transition-colors"
+                style={{
+                  border: "1px solid var(--border)",
+                  background: active ? "var(--text)" : "var(--surface)",
+                  color: active ? "var(--surface)" : "var(--text-2)",
+                }}
+              >
+                {w.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 

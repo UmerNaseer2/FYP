@@ -15,8 +15,13 @@ import path from "node:path";
 const ROOT = path.join(__dirname, "..");
 const FOLDERS = ["app", "components", "lib", "hooks"];
 
-/** Starts with "ad" or "ads" plus a dash or underscore, or names adverts or sponsors. */
-const RISKY = /^(ads?[-_]|advert|sponsor)/i;
+/**
+ * Has "ad", "ads" or "adv" as a whole part of the name (ad-panel, box-ad,
+ * is-ad, header_ads, adv-box), or a part that names adverts or sponsors.
+ * Parts are split by dashes and underscores, the way the blockers' generic
+ * rules match. "load-more" and "is-add" pass: their parts are not "ad".
+ */
+const RISKY = /(^|[-_])(ads?|adv|advert\w*|sponsor\w*)([-_]|$)/i;
 /** Ordinary words that match RISKY but are never class names. */
 const ALLOWED = new Set(["ad-hoc"]);
 

@@ -1,7 +1,40 @@
 # What changed
 
-The version shows beside the app's name at the top of the left sidebar, and
+The version shows under the app's name at the top of the left sidebar, and
 in the image's name (`docker image ls schema-studio-app`).
+
+## 2.1.3
+
+A careful review of the 2.1.2 fixes, and what it found, fixed.
+
+- **A sign-in that runs out is caught on any page.** The app checks the
+  sign-in every 5 minutes, so the login page comes up even if you stay on
+  one page. Signing in again brings you back to the page you were on.
+- **More buttons look like buttons.** The AI panel's buttons and Try again
+  in the version timeline now have a fill and an edge. A greyed-out icon
+  button no longer lights up under the pointer.
+- **Every fold-out looks the same.** A row that opens to show more starts
+  with a chevron that points right while it is closed and down while it is
+  open.
+- **The sidebar fits at every width.** The version sits under the app's
+  name, so the logo, the name and the fold button always fit.
+- **Version Sync says where a replay failed.** The message names the version
+  it failed at, moves into view and, when the run failed partway, offers to
+  replay only the versions before it. The versions a replay will run are
+  numbered in run order, and the Swap button on the card for versions the
+  Source never ran shows only when swapping would copy something.
+- **Performance fills in a query that runs.** Picking a table chip on
+  Analyse fills in `SELECT * FROM` that table with `LIMIT 100`. The chips
+  show only while the query box is empty, and screen readers hear which day
+  filter is picked on History.
+- **Help marks the pages your role cannot open.** The page map shows them
+  with a lock and "Not open to your role" instead of a link. The animated
+  strips pause while the pointer is on them, and the help text of six pages
+  now matches what the pages say.
+- **The private repository note also shows after a save** in Script Editor,
+  not only after a push.
+- The test that guards against ad blockers now catches `ad`, `ads`,
+  `advert` and `sponsor` anywhere in a style name, not only at the start.
 
 ## 2.1.2
 

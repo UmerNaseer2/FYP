@@ -48,6 +48,7 @@ import {
   LockIcon,
   MonitorIcon,
   SearchIcon,
+  ChevronDownIcon,
 } from "@/components/ui/icons";
 import { ExecuteRolePill, FilterPill } from "@/components/ui";
 import { timeAgo } from "@/lib/ui/time-ago";
@@ -2279,7 +2280,7 @@ function DrawerTestBanner({
         )}
         {test.detail && (
           <details>
-            <summary>Details</summary>
+            <summary className="fold-sum"><ChevronDownIcon size={14} className="fold-chev" aria-hidden="true" />Details</summary>
             <pre>{test.detail}</pre>
           </details>
         )}
