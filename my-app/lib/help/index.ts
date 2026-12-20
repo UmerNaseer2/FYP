@@ -8,6 +8,10 @@
 // shared page header shows its title (the page's menu name) and its one-line
 // blurb (the page's tagline).
 //
+// A page can also give its work in four short steps (`flow`), which the panel
+// draws as the "How it works" strip. The map of how the pages fit together,
+// shown in a fold at the bottom of every page's help, is in ./pages-map.
+//
 // A step can also name the control it is about, which gives it a "Show me"
 // link in the Help panel. See ./steps.
 import { orgSlugFromPath } from "@/lib/orgs/slug";
@@ -27,11 +31,12 @@ import { adminHelp } from "./admin";
 import { schemaDetailsHelp } from "./schema-details";
 import { historyHelp } from "./history";
 
-export type { HelpTopic, HelpStep, HelpTerm, HelpProblem, HelpSection } from "./types";
+export type { HelpTopic, HelpFlow, HelpStep, HelpTerm, HelpProblem, HelpSection } from "./types";
 export { anchor, stepTarget, stepText } from "./steps";
+export { PAGES_MAP, PAGES_MAP_OPEN_ON, type PagesMapEntry } from "./pages-map";
 
 /** A blurb is the one line under a page's title, so it has to stay short. */
-export const BLURB_MAX_WORDS = 15;
+export const BLURB_MAX_WORDS = 17;
 
 /**
  * Every page's help, keyed by the page's address without the organization

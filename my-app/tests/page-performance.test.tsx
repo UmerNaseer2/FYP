@@ -120,6 +120,20 @@ describe("which tab the Performance screen opens on", () => {
     );
   });
 
+  it("tells someone with no query that Suggestions needs none", async () => {
+    setSearchParams("tab=analyse");
+    setRoutes([...baseRoutes(), { match: "/api/schema/snapshot", body: { snapshot: { tables: [{ name: "orders" }] } } }]);
+    render(<PerformancePage />);
+
+    expect(
+      screen.getByText(
+        "Paste a query and see what the server would do with it, step by step. No query? Suggestions needs none."
+      )
+    ).toBeInTheDocument();
+    // The picked schema's tables are offered as a place to start.
+    expect(await screen.findByRole("button", { name: "orders" })).toBeInTheDocument();
+  });
+
   it("falls back to Suggestions for a tab name it does not know", async () => {
     // Links are written by hand and by other screens, so a name that is not one
     // of the six has to land somewhere sensible rather than on an empty page.

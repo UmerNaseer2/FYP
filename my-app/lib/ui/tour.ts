@@ -276,6 +276,26 @@ function askStop(can: TourInput["can"], mayRun: boolean): TourStop {
   };
 }
 
+/** The single character between a stop's kicker and its page: "Ship › Deploy". */
+const KICKER_SEPARATOR = "›";
+
+/**
+ * The small line above a stop's title: its kicker, then the page it stands on
+ * as the side menu names it, so the reader knows where they are. "Ship ›
+ * Deploy". A stop with no page (Help) sits in the top bar and says so.
+ *
+ * `menu` is the side menu (NAV_ITEMS in components/studio/nav), passed in so
+ * this file stays free of React. A page the menu does not list keeps the
+ * kicker alone.
+ */
+export function stopKickerLine(
+  stop: Pick<TourStop, "kicker" | "page">,
+  menu: readonly { href: string; label: string }[]
+): string {
+  const place = stop.page === null ? "Top bar" : menu.find((item) => item.href === stop.page)?.label;
+  return place ? `${stop.kicker} ${KICKER_SEPARATOR} ${place}` : stop.kicker;
+}
+
 /** "Eight stops", for the welcome card. */
 export function stopCountWords(count: number): string {
   const words = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];

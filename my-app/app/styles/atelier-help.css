@@ -1,0 +1,90 @@
+/* The Help panel's moving parts (components/help): the "How it works" strip
+   and the "How the pages fit together" fold. The panel's main layout,
+   .help-topic, is in globals.css. Every class here starts with help- so
+   nothing leaks onto a page.
+
+   The motion is CSS only: one 8 second loop, one step lit every 2 seconds.
+   Nothing starts hidden, so with the motion off every step is still there. */
+
+/* ── How it works ───────────────────────────────────────────────────────── */
+.help-flow { container-type: inline-size; padding: 16px; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 14px; }
+.help-flow__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.help-topic .help-flow__head h5 { margin-bottom: 0; font-family: inherit; font-weight: 700; font-size: 14px; line-height: 20px; letter-spacing: 0; }
+.help-flow__pace { font-size: 12px; color: var(--text-3); }
+
+/* Two by two in the side panel, four in a row where there is room. The
+   longer selectors win over .help-topic ol in globals.css, which draws its
+   own numbers. */
+.help-topic ol.help-flow__steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  margin-top: 12px; }
+@container (min-width: 520px) {
+  .help-topic ol.help-flow__steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.help-topic ol.help-flow__steps li { min-width: 0; padding: 10px; border: 1.5px solid var(--border);
+  border-radius: var(--r-md); background: var(--surface); font-size: 12.5px; line-height: 17px;
+  color: var(--text); overflow-wrap: anywhere; animation: help-lit 8s infinite; }
+.help-topic ol.help-flow__steps li::before { content: none; }
+.help-flow__text { display: block; margin-top: 8px; }
+
+/* The number on a step, and on a page of the main road. */
+.help-num { flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: var(--r-pill); background: var(--pill); color: var(--on-pill);
+  font-weight: 700; font-size: 12px; line-height: 1; animation: help-lit-num 8s infinite; animation-delay: inherit; }
+
+/* Each one waits its turn: 0, 2, 4 and 6 seconds into the loop. */
+.help-topic ol.help-flow__steps li:nth-child(2), .help-topic ol.help-map__road li:nth-child(2) { animation-delay: 2s; }
+.help-topic ol.help-flow__steps li:nth-child(3), .help-topic ol.help-map__road li:nth-child(3) { animation-delay: 4s; }
+.help-topic ol.help-flow__steps li:nth-child(4), .help-topic ol.help-map__road li:nth-child(4) { animation-delay: 6s; }
+
+/* The thin bar under the steps: it fills once per loop. */
+.help-flow__track { margin-top: 12px; height: 3px; border-radius: var(--r-pill); background: var(--surface-3); overflow: hidden; }
+.help-flow__bar { height: 3px; width: 100%; border-radius: var(--r-pill); background: var(--accent);
+  animation: help-grow 8s linear infinite; }
+
+@keyframes help-lit {
+  0%, 22% { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  30%, 100% { border-color: var(--border); box-shadow: none; }
+}
+@keyframes help-lit-num {
+  0%, 22% { background: var(--accent); color: var(--on-accent); }
+  30%, 100% { background: var(--pill); color: var(--on-pill); }
+}
+@keyframes help-grow { 0% { width: 0; } 100% { width: 100%; } }
+
+/* ── How the pages fit together ─────────────────────────────────────────── */
+.help-map { border-top: 1px solid var(--border); }
+.help-topic .help-map h5 { margin: 0; font-family: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; letter-spacing: 0; }
+.help-map__toggle { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 12px 0 0; border: 0; background: transparent; cursor: pointer; text-align: left;
+  font-family: inherit; font-weight: 600; font-size: 13px; line-height: 18px; color: var(--text); border-radius: 6px; }
+.help-map__toggle:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.help-map__toggle svg { flex: none; transition: transform .15s ease; }
+.help-map__toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.help-map__body { padding-top: 10px; }
+.help-map__lead { font-size: 13px; line-height: 19px; color: var(--text-2); }
+
+.help-topic ol.help-map__road { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.help-topic ol.help-map__road li { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px;
+  border: 1.5px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+  font-size: 12.5px; line-height: 17px; color: var(--text-2); animation: help-lit 8s infinite; }
+.help-topic ol.help-map__road li::before { content: none; }
+
+.help-map__around-title { margin-top: 14px; font-weight: 700; font-size: 13px; line-height: 18px; color: var(--text); }
+.help-map__around { list-style: none; padding: 0; margin: 8px 0 0; display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.help-map__around li { min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--r-md);
+  background: var(--bg); font-size: 12.5px; line-height: 17px; color: var(--text-2); }
+
+/* A page's name on the map. It is a link where the panel can build one. */
+.help-map__name { display: block; width: fit-content; font-weight: 700; font-size: 13px; line-height: 18px; color: var(--text); }
+a.help-map__name { text-decoration: underline; text-underline-offset: 3px; border-radius: 4px; }
+a.help-map__name:hover { color: var(--accent-ink); }
+a.help-map__name:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Less motion asked for: everything stands still, and nothing is lost. */
+@media (prefers-reduced-motion: reduce) {
+  .help-topic ol.help-flow__steps li, .help-topic ol.help-map__road li, .help-num, .help-flow__bar { animation: none; }
+  .help-flow__pace { display: none; }
+  .help-map__toggle svg { transition: none; }
+}

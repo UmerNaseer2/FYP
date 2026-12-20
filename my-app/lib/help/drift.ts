@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const driftHelp: HelpTopic = {
   title: "Drift",
   blurb: "Changes nobody shipped. See what changed outside a deploy, then decide what to do.",
+  flow: [
+    "Track a schema. Its structure today becomes the baseline.",
+    "Studio checks the live schema on a schedule.",
+    "It flags anything that changed outside Deploy.",
+    "You acknowledge it, re-baseline, or fix it in Compare.",
+  ],
   purpose:
     "Drift watches a tracked schema for changes nobody planned. When you track a schema, the app saves a snapshot of its structure. " +
     "Drift compares the live database against that snapshot and shows what no longer matches, so every change can be explained.",

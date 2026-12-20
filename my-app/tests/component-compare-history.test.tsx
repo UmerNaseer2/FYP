@@ -321,6 +321,6 @@ describe("the credit line", () => {
   test("says what is not tracked, so a quiet panel is not read as an all-clear", () => {
     renderPanel(view());
     expect(words(who())).toContain("Only structural differences are tracked");
-    expect(words(who())).toContain("row counts move whenever the database is used");
+    expect(words(who())).toContain("Row counts move whenever the database is used");
   });
 });

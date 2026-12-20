@@ -405,6 +405,10 @@ and an Admin switches AI on (the Admin page, AI tab).
 - `app/styles/atelier-system.css`: the design system's own classes
 - `app/styles/atelier-<page>.css`: one per page
 - The theme is the `data-theme` attribute on `<html>` (`hooks/useTheme.ts`)
+- Never start a class name with `ad-` or `ads-`, or name one after adverts or
+  sponsors. Ad blockers hide such elements on every website (EasyList lists
+  `.ad-panel`, `.ad-note` and more), which once blanked the Admin page for a
+  tester. `tests/class-names-adblock.test.ts` fails if one slips in
 
 ## 4. Conventions, and the exceptions
 

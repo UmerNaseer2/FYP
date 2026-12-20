@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, EmptyState, Pill } from "@/components/ui";
 import { useUser } from "@/hooks/useUser";
@@ -62,9 +62,10 @@ import { useOrgHref } from "@/hooks/useOrg";
  * worth acting on is lifted out into the same finding cards the suggestions tab
  * uses.
  *
- * There is no effect in this file. The request happens when a button is
- * pressed, which is where it belongs, nothing here should fire at a database
- * because a prop changed.
+ * The analysis itself is never sent by an effect. That request happens when a
+ * button is pressed, which is where it belongs: nothing here should run a
+ * query because a prop changed. The one effect in this file only reads the
+ * chosen schema's table names, for the "Start from a table" chips.
  */
 
 const PLACEHOLDER =
@@ -90,6 +91,70 @@ function starterQuery(table: string | null): string {
     `-- Replace these lines with a query that reads ${name}, written the way\n` +
     `-- the application sends it. The plan shows which filter no index could serve.\n`
   );
+}
+
+/** How many "Start from a table" chips are shown at most. */
+const MAX_TABLE_CHIPS = 8;
+
+/** A name PostgreSQL reads the same with or without quotes around it. */
+const PLAIN_NAME = /^[a-z_][a-z0-9_]*$/;
+
+function plainOrQuoted(name: string): string {
+  return PLAIN_NAME.test(name) ? name : quoteIdent(name);
+}
+
+/**
+ * What a "Start from a table" chip puts in the editor: a query that only
+ * reads, and stops at 100 rows. SELECT * FROM public.orders LIMIT 100;
+ */
+export function tableQuery(schema: string, table: string): string {
+  return `SELECT * FROM ${plainOrQuoted(schema)}.${plainOrQuoted(table)} LIMIT 100;`;
+}
+
+/** The chosen schema's table names, and the `connectionId schema` they belong to. */
+type TableList = { key: string; names: string[] };
+
+/**
+ * The table names of the chosen schema, for the chips. Empty until they
+ * arrive, and empty when the schema could not be read: the chips are a
+ * shortcut, so a failure here hides the row and says nothing.
+ */
+function useTableNames(target: PerfTarget | null): string[] {
+  const [list, setList] = useState<TableList | null>(null);
+  const connectionId = target?.connectionId ?? "";
+  const schema = target?.schema ?? "";
+  const key = `${connectionId} ${schema}`;
+
+  useEffect(() => {
+    if (!connectionId || !schema) return;
+    // A late answer for a schema the picker has left is dropped.
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiFetch(
+          `/api/schema/snapshot?connectionId=${encodeURIComponent(connectionId)}&schema=${encodeURIComponent(schema)}`,
+          { cache: "no-store" }
+        );
+        const data = await res.json();
+        if (!active) return;
+        const tables: unknown = res.ok ? data?.snapshot?.tables : null;
+        const names = Array.isArray(tables)
+          ? tables
+              .map((table: { name?: unknown }) => table?.name)
+              .filter((name): name is string => typeof name === "string" && name !== "")
+          : [];
+        setList({ key: `${connectionId} ${schema}`, names });
+      } catch {
+        if (active) setList({ key: `${connectionId} ${schema}`, names: [] });
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [connectionId, schema]);
+
+  // Names kept from another schema never show under this one.
+  return list && list.key === key ? list.names.slice(0, MAX_TABLE_CHIPS) : [];
 }
 
 /** An answer, and the `connectionId schema` it was asked about. */
@@ -128,6 +193,7 @@ export function QueryAnalyzer({
   // Same {key, view, error} shape the other five Performance tabs use.
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [filter, setFilter] = useState<FilterKey>("all");
+  const tableNames = useTableNames(target);
 
   // "" when no target is picked. analyse() refuses to run without one, so a
   // stored key is never "" and an empty picker therefore matches nothing.
@@ -233,6 +299,27 @@ export function QueryAnalyzer({
             if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && ready) void analyse();
           }}
         />
+
+        {/* For someone with no query of their own: one press writes a starter
+            query that only reads. Hidden when there are no tables to offer. */}
+        {tableNames.length > 0 && (
+          <div className="pf-start" role="group" aria-label="Start from a table">
+            <span>No query to hand? Start from a table:</span>
+            {tableNames.map((name) => {
+              const starter = tableQuery(target.schema, name);
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  aria-pressed={sql === starter}
+                  onClick={() => setSql(starter)}
+                >
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-start gap-2">

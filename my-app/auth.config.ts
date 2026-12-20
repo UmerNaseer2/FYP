@@ -2,6 +2,7 @@ import type { NextAuthConfig, Profile } from "next-auth";
 import GitHub from "next-auth/providers/github";
 import MicrosoftEntraID from "next-auth/providers/microsoft-entra-id";
 import { isPlaceholderSecret } from "./lib/auth/placeholder-secrets";
+import { SESSION_SECONDS, withSignInLimit } from "./lib/auth/session-limit";
 
 /**
  * The edge-safe half of the NextAuth configuration.
@@ -175,8 +176,17 @@ export const authConfig = {
     signIn: "/login",
     error: "/login",
   },
-  session: { strategy: "jwt" },
+  // The cookie's own life. The real limit, 8 hours from sign-in however busy
+  // the person is, is the jwt check below (lib/auth/session-limit.ts).
+  session: { strategy: "jwt", maxAge: SESSION_SECONDS },
   callbacks: {
+    /**
+     * Ends a sign-in 8 hours after it began. This copy runs in the edge proxy;
+     * auth.ts runs the same check on the node side, where sign-in happens.
+     */
+    jwt({ token, user }) {
+      return withSignInLimit(token, Boolean(user));
+    },
     /**
      * Consulted by the edge proxy for page requests. Permissions are NOT checked
      * here: the edge runtime cannot reach the database, so this only answers "is

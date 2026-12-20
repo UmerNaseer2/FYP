@@ -17,11 +17,19 @@ export type HelpSection = { title: string; body: string[] };
  */
 export type HelpStep = string | { text: string; target: string };
 
+/**
+ * A page in four short steps. The Help panel draws them as the "How it works"
+ * strip, lit one after another.
+ */
+export type HelpFlow = readonly [string, string, string, string];
+
 export type HelpTopic = {
   /** The page's name, as the menu shows it. The page header's big title is this. */
   title: string;
-  /** The page's tagline, shown under the title: 15 words or fewer. */
+  /** The page's tagline, shown under the title: one short line (BLURB_MAX_WORDS in ./index). */
   blurb: string;
+  /** The page in four short steps, for the "How it works" strip. Optional. */
+  flow?: HelpFlow;
   /** What the page is for, in two or three sentences. */
   purpose: string;
   /** How to use the page, one step per entry, in order. */

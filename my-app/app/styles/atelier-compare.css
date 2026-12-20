@@ -183,7 +183,7 @@
    the column width, not the screen width. */
 .cp-tiles { display: grid; gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(clamp(25% - 9px, (708px - 100%) * 999, 50% - 6px), 1fr)); }
-.cp-tile { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 12px 16px;
+.cp-tile { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-height: 68px; padding: 12px 16px;
   border-radius: var(--r-xl); border: 2px solid transparent; text-align: left; cursor: pointer;
   color: var(--ink); font-family: inherit;
   transition: transform var(--dur-2) var(--ease-out), box-shadow var(--dur-2),
@@ -198,7 +198,9 @@
   background: var(--surface); border: 1px solid var(--line);
   font: 700 17px/1 var(--mono), ui-monospace, monospace; color: var(--ink); }
 .cp-tile b { font: 800 38px/40px var(--display); letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
-.cp-tile > span:last-child { font-weight: 600; font-size: 13px; line-height: 16px; min-width: 0; }
+/* The word drops under the count when a tile is too narrow for both on one
+   line (four across on a printed page), instead of being cut off. */
+.cp-tile > span:last-child { flex: 1 1 96px; font-weight: 600; font-size: 13px; line-height: 16px; min-width: 0; }
 .cp-tile > span:last-child i { display: block; font-style: normal; font-weight: 400; font-size: 12px; color: var(--ink-2); }
 .cp-tile--add { background: var(--add-soft); }
 .cp-tile--add b { color: var(--add); }
@@ -486,3 +488,7 @@
 
 /* "Deleted …" beside Saved comparisons, when the save row is not on the page. */
 .cp-saved__done { margin-left: 10px; font-size: 12.5px; color: var(--text-3); }
+
+/* The private repository line under "View on GitHub" (PrivateRepoHint). */
+.repo-hint { display: flex; gap: 6px; align-items: flex-start; margin-top: 8px; font-size: 12.5px; line-height: 18px; color: var(--text-2); }
+.repo-hint > svg { flex: none; margin-top: 2px; }

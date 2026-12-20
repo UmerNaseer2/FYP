@@ -1,13 +1,16 @@
 "use client";
 
 import "./help.css";
+import "@/app/styles/atelier-help.css";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { Drawer } from "@/components/ui/Drawer";
 import { HelpIcon } from "@/components/ui/icons";
-import { helpForPath, stepTarget, stepText, type HelpTopic } from "@/lib/help";
+import { helpForPage, helpForPath, PAGES_MAP_OPEN_ON, stepTarget, stepText, type HelpTopic } from "@/lib/help";
 import { firstOnScreen } from "@/lib/ui/tour";
+import { HelpFlow } from "./HelpFlow";
+import { PagesMap } from "./PagesMap";
 import { Spotlight } from "./Spotlight";
 
 // The Help panel: one side panel for the whole studio, showing the help for
@@ -15,6 +18,10 @@ import { Spotlight } from "./Spotlight";
 //
 // HelpProvider holds the panel and whether it is open. Anything inside it can
 // open the panel with useHelp(). The one Help button is in the top bar.
+//
+// A page's help can open with a "How it works" strip (HelpFlow.tsx), and
+// every page's help ends with the "How the pages fit together" fold
+// (PagesMap.tsx), which starts open on the Dashboard.
 //
 // Show me: a step that names a control on the page gets a "Show me" link.
 // Pressing it closes Help and lights that control up (Spotlight.tsx).
@@ -39,6 +46,7 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   const [shown, setShown] = useState<ShownStep | null>(null);
 
   const open = useCallback(() => setIsOpen(true), []);
+  const close = useCallback(() => setIsOpen(false), []);
   const controls = useMemo(() => ({ open }), [open]);
 
   // Show me: Help gets out of the way, then the control is lit up.
@@ -51,8 +59,13 @@ export function HelpProvider({ children }: { children: ReactNode }) {
   return (
     <HelpContext.Provider value={controls}>
       {children}
-      <Drawer open={isOpen} onClose={() => setIsOpen(false)} title={`Help: ${topic.title}`} width={440}>
-        <HelpTopicView topic={topic} onShowMe={showMe} />
+      <Drawer open={isOpen} onClose={close} title={`Help: ${topic.title}`} width={440}>
+        <HelpTopicView
+          topic={topic}
+          onShowMe={showMe}
+          mapStartsOpen={topic === helpForPage(PAGES_MAP_OPEN_ON)}
+          onNavigate={close}
+        />
       </Drawer>
       {shown &&
         createPortal(
@@ -81,10 +94,14 @@ type HelpTopicViewProps = {
   topic: HelpTopic;
   /** Called by a step's Show me link. Leave it out and no step gets a link. */
   onShowMe?: (step: ShownStep) => void;
+  /** Whether the "How the pages fit together" fold starts open. */
+  mapStartsOpen?: boolean;
+  /** Called when a page's name on the map is pressed. */
+  onNavigate?: () => void;
 };
 
-/** One page's help, laid out in the same four parts on every page. */
-export function HelpTopicView({ topic, onShowMe }: HelpTopicViewProps) {
+/** One page's help, laid out in the same parts, in the same order, on every page. */
+export function HelpTopicView({ topic, onShowMe, mapStartsOpen = false, onNavigate }: HelpTopicViewProps) {
   // The controls that are on the page right now, by selector. Looked up once,
   // when the panel opens, so a step about a control that is not there (another
   // tab, or a button this role does not get) has no link to nowhere.
@@ -107,6 +124,8 @@ export function HelpTopicView({ topic, onShowMe }: HelpTopicViewProps) {
         <h5>What this page is for</h5>
         <p>{topic.purpose || topic.blurb}</p>
       </section>
+
+      {topic.flow && <HelpFlow flow={topic.flow} />}
 
       {topic.steps.length > 0 && (
         <section>
@@ -171,6 +190,9 @@ export function HelpTopicView({ topic, onShowMe }: HelpTopicViewProps) {
           </dl>
         </section>
       )}
+
+      {/* Keyed by the page, so the fold goes back to its start on another page. */}
+      <PagesMap key={topic.title} startOpen={mapStartsOpen} onNavigate={onNavigate} />
     </div>
   );
 }

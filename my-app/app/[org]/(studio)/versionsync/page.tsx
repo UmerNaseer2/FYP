@@ -71,8 +71,8 @@ import "@/app/styles/atelier-versionsync.css";
 //     forward"): a replay only moves forward, so none of those can run;
 //   - the versions only the Target has (the schemas have diverged);
 //   - both ledgers side by side, as a Source vs Target timeline.
-// Each row's Run button and Run all open the replay check (ReplayDialog, at the
-// bottom of this file): what the run risks, a dry run, the Target's last drift
+// The list is grouped by script group, oldest first, and its one Replay button
+// opens the replay check (ReplayDialog, at the bottom of this file): what the run risks, a dry run, the Target's last drift
 // check, and an approval where one is needed. Confirming it sends the
 // versions to /api/scripts/apply as ONE request, which runs them in ONE
 // transaction. Every run stops before the first version the route would refuse
@@ -88,6 +88,27 @@ type Connection = {
   execute_role?: string | null;
 };
 type Phase = "idle" | "loading" | "error" | "ready";
+
+// The three steps under the page's title.
+const STEPS = [
+  "Pick the schema that is ahead. That is the Source.",
+  "Pick the one that is behind. That is the Target.",
+  "Replay what is missing, oldest first, in one transaction.",
+];
+
+const SMALL_NUMBERS = ["three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+/** The line beside the Replay button: how many versions run, and that it is all or none. */
+function oneTransactionLine(running: number, total: number): string {
+  if (running < total) {
+    return running === 1
+      ? "The first version runs in one transaction: all of it or none."
+      : `The first ${running} run in one transaction: all of them or none.`;
+  }
+  if (running === 1) return "It runs in one transaction: all of it or none.";
+  if (running === 2) return "Both run in one transaction: both of them or none.";
+  return `All ${SMALL_NUMBERS[running - 3] ?? running} run in one transaction: all of them or none.`;
+}
 
 // The UTC stamp every screen prints (utcStamp). A ledger value that isn't a
 // timestamp is shown as it is rather than hidden.
@@ -501,7 +522,7 @@ export default function VersionSyncPage() {
   }, [retiredScripts, targetDatabase, target.schema]);
 
   // How far a run down the missing list can get before the apply route would
-  // refuse a version (reachOf). Run buttons are offered only on rows it reaches.
+  // refuse a version (reachOf). The Replay button runs only the versions it reaches.
   const reach = useMemo(() => {
     if (diff === null || target.entries === null) return null;
     return reachOf(diff.missing, target.entries, isRetired);
@@ -509,7 +530,7 @@ export default function VersionSyncPage() {
   // The Target as sentences name it: the saved connection, then the schema.
   const targetPlace = placeName(targetConnection?.name ?? "", target.schema);
   // Who may replay onto the Target. A role that may not run here by itself
-  // gets the Run buttons too, and the check then asks an Admin to approve that
+  // gets the Replay button too, and the check then asks an Admin to approve that
   // exact replay (askToRun). Only a read-only connection has nothing to press.
   const targetExecuteRole = toExecuteRole(targetConnection?.execute_role);
   const mayRunHere = canExecute({ isAdmin, mayDeploy: can("deploy:run") }, targetExecuteRole);
@@ -664,7 +685,17 @@ export default function VersionSyncPage() {
 
   return (
     <div className="vs-page">
-      <PageHeader page="/versionsync" />
+      <PageHeader page="/versionsync">
+        {/* The three steps, numbered like the two pickers under them. */}
+        <ol className="vs-steps" aria-label="How Version Sync works">
+          {STEPS.map((step, i) => (
+            <li key={step}>
+              <span className="vs-num" aria-hidden="true">{i + 1}</span>
+              <span>{step}</span>
+            </li>
+          ))}
+        </ol>
+      </PageHeader>
 
       {noConnections ? (
         connectionsFailed ? (
@@ -697,26 +728,41 @@ export default function VersionSyncPage() {
               <Skeleton width="100%" height={78} radius={12} />
             ) : (
               <TargetPickerPair
-                source={<SidePicker side={source} label="Source" hint="ahead" connections={connections} locked={applying} />}
+                source={
+                  <SidePicker side={source} label="Source" heading="1 · Source, the one ahead" connections={connections} locked={applying} />
+                }
                 between={
                   <button
                     type="button"
                     className="vs-swap"
                     data-tour="sync-swap"
-                    title="Swap Source and Target"
-                    aria-label="Swap source and target"
+                    aria-label="Swap Source and Target"
                     disabled={applying}
                     onClick={swap}
                   >
                     <VersionSyncIcon size={16} />
                   </button>
                 }
-                target={<SidePicker side={target} label="Target" hint="catch up" connections={connections} locked={applying} />}
+                target={
+                  <SidePicker side={target} label="Target" heading="2 · Target, the one behind" connections={connections} locked={applying} />
+                }
                 error={
                   sameTarget ? "Source and Target are the same schema. Pick a different Target." : null
                 }
               />
             )}
+          </div>
+
+          {/* The two words the rest of the page leans on, said once. */}
+          <div className="vs-what">
+            <span className="vs-num vs-num--quiet" aria-hidden="true">i</span>
+            <div>
+              <b>What is a version?</b>
+              <p>
+                Deploy, Quick run and replays here record a version each time they run a script. Versions live in
+                script groups: one group per Migration name, numbered v1, v2, v3.
+              </p>
+            </div>
           </div>
 
           {/* ── Result ───────────────────────────────────────────────────── */}
@@ -766,6 +812,8 @@ export default function VersionSyncPage() {
                   reach={reach}
                   isRetired={isRetired}
                   multiFamily={multiFamily}
+                  sourceName={nameOf(source.connectionId) ?? ""}
+                  onSwap={swap}
                   apply={{
                     applying,
                     progress,
@@ -811,17 +859,22 @@ export default function VersionSyncPage() {
 }
 
 // ---- One side's picker: the shared TargetPicker, fed from that side's hook ----
+// The picker's own label ("Source") still names it for a screen reader. The
+// line drawn above it says which side it is, with the number of its step.
 function SidePicker({
-  side, label, hint, connections, locked,
+  side, label, heading, connections, locked,
 }: {
-  side: Side; label: string; hint: string; connections: Connection[];
+  side: Side; label: string; heading: string; connections: Connection[];
   /** True while a replay runs: the pair cannot change under it. */
   locked: boolean;
 }) {
+  // Each version once, however many spellings of it the ledger holds.
+  const recorded = side.phase === "ready" && side.entries ? new Set(side.entries.map(entryKey)).size : null;
   return (
-    <TargetPicker
+    <div className="vs-side">
+      <div className="vs-side-label" aria-hidden="true">{heading}</div>
+      <TargetPicker
       label={label}
-      hint={hint}
       connections={connections.map((c) => ({ id: c.id, name: c.name, detail: c.database_name }))}
       connectionId={side.connectionId}
       schema={side.schema}
@@ -834,7 +887,9 @@ function SidePicker({
         side.setConnectionId(next.connectionId);
         side.setSchema(next.schema);
       }}
-    />
+      />
+      {recorded !== null && <div className="vs-side-meta">{`${countOf(recorded, "version")} recorded`}</div>}
+    </div>
   );
 }
 
@@ -849,7 +904,7 @@ type ApplyCtl = {
   onRun: (entries: LedgerEntry[]) => void;
   /** Read the Target's ledger again, after any failed run: the list may be out of date. */
   onReread: () => void;
-  /** The role may replay, by itself or with an approval. Without it no row has a Run button. */
+  /** The role may replay, by itself or with an approval. Without it there is no Replay button. */
   mayRun: boolean;
   /** The role may replay only once an Admin approves that exact replay. */
   askToRun: boolean;
@@ -859,7 +914,7 @@ type ApplyCtl = {
 
 // ── The diff result: status, missing list, what cannot run, timeline ────────
 function Result({
-  diff, source, target, reach, isRetired, multiFamily, apply,
+  diff, source, target, reach, isRetired, multiFamily, sourceName, onSwap, apply,
 }: {
   diff: ReturnType<typeof diffLedgers>;
   source: Side;
@@ -867,8 +922,13 @@ function Result({
   reach: Reach;
   isRetired: IsRetired;
   multiFamily: boolean;
+  /** The Source's saved connection name, or "" when it is not known. */
+  sourceName: string;
+  /** Swap the two sides, the same as the button between the pickers. */
+  onSwap: () => void;
   apply: ApplyCtl;
 }) {
+  const orgPath = useOrgHref();
   const sourceEntries = useMemo(() => source.entries ?? [], [source.entries]);
   const targetEntries = useMemo(() => target.entries ?? [], [target.entries]);
   const sourceEmpty = sourceEntries.length === 0;
@@ -885,9 +945,21 @@ function Result({
   const stop = reach.stoppedBefore;
   const stopLabel = stop ? scriptLabel(stop.scriptName, stop.version) : "";
   const waiting = stop ? total - reachable - 1 : 0;
-  // Run all only when it runs the whole list and is not the same as Run, and
-  // only for a role that may replay at all.
-  const showRunAll = apply.mayRun && reachable === total && total > 1;
+  // The one Replay button runs every version a run can reach, and only for a
+  // role that may replay at all.
+  const showReplay = apply.mayRun && reachable > 0;
+  // The missing versions under their script group. Groups come in the order of
+  // their oldest missing version, and each group's versions are oldest first.
+  // `at` is the version's place in the replay order.
+  const groups: { name: string; rows: { e: LedgerEntry; at: number }[] }[] = [];
+  missing.forEach((e, at) => {
+    let group = groups.find((g) => g.name === e.scriptName);
+    if (!group) {
+      group = { name: e.scriptName, rows: [] };
+      groups.push(group);
+    }
+    group.rows.push({ e, at });
+  });
   // A version named alone ("v1.2.0") is enough with one script group.
   const runLabel = (e: LedgerEntry) =>
     multiFamily ? scriptLabel(e.scriptName, e.version) : displayVersion(e.version, true);
@@ -919,33 +991,27 @@ function Result({
       : "");
 
   // Versions only the Target has, in plain words. A client tester read
-  // "diverged" as broken, but after Compare then Deploy it is the usual state:
-  // the Source was changed by hand, and only a run through this app (Deploy,
-  // Quick run or a replay here) records a version.
+  // "diverged" as broken, and another asked why two script groups showed up
+  // here. It is the usual state after Deploy or Quick run on the Target.
   const divergedCount = diff.diverged.length;
-  const them = divergedCount === 1 ? "it" : "them";
-  const divergedTitle = `The Target has ${countOf(divergedCount, "version")} the Source doesn't`;
+  const divergedTitle = `The Target has ${countOf(divergedCount, "version")} the Source never ran`;
   const divergedHelp =
-    `That is normal when the Target got ${them} from Deploy or Quick run and the Source never ran ${them}, ` +
-    "for example because the Source was changed by hand, which records no version. " +
-    `Version Sync only copies the Source's versions to the Target, so it never runs or undoes ${them}. ` +
-    "To check whether the two schemas match, compare them in Compare & Author.";
+    divergedCount === 1
+      ? "It reached the Target through Deploy or Quick run. That is normal. Version Sync only copies " +
+        "from the Source to the Target, so it leaves this one alone. To copy it the other way, swap the two."
+      : "They reached the Target through Deploy or Quick run. That is normal. Version Sync only copies " +
+        "from the Source to the Target, so it leaves these alone. To copy them the other way, swap the two.";
 
   const sourceEmptyHelp =
-    "A version is recorded each time Deploy, Quick run or a replay here runs a script on a database. " +
-    "Nothing has run on the Source that way, so there is nothing to copy. Changes made by hand record no version. " +
-    "Pick a Source that got its changes through Deploy, or compare the two schemas in Compare & Author.";
+    "A version is recorded each time Deploy, Quick run or a replay here runs a script. " +
+    `Nothing has run on ${sourceName || "the Source"} that way yet. Changes made by hand record no version.`;
 
-  // The note behind the "?" beside the list's title. It only describes Run
-  // buttons that are on the page. The longer account is in lib/help/versionsync.
+  // The note behind the "?" beside the list's title. It only describes a
+  // Replay button that is on the page. The longer account is in lib/help/versionsync.
   const listHelp =
-    "The exact scripts the Source ran, in its order. A replay runs them on the Target as one " +
-    "transaction: all apply, or none." +
-    (reachable === 0 || !apply.mayRun
-      ? ""
-      : reachable === 1
-        ? " The Run button replays the first version, after a check you confirm."
-        : " Each Run button replays from the top down to its own row, after a check you confirm.");
+    "The exact scripts the Source ran, under their script group, oldest first. A replay runs them on the " +
+    "Target in one transaction: all of them or none." +
+    (showReplay ? ` The Replay button runs ${countOf(reachable, "version")}, after a check you confirm.` : "");
 
   // What to do about the version every run stops before.
   const stopFix =
@@ -1039,51 +1105,94 @@ function Result({
 
       {!sourceEmpty && <VersionLine steps={lineSteps} />}
 
-      <div className={`vs-cols${total > 0 ? " vs-cols--two" : ""}`}>
-        {/* ── Where things stand, and the one thing to do about it ───────── */}
+      {/* ── Where things stand, and the one thing to do about it ─────────── */}
+      {sourceEmpty ? (
         <div className="card vs-sd">
-          {sourceEmpty ? (
-            <div className="vs-calm vs-calm--plain">
-              <span className="vs-calm-ico"><InfoIcon size={20} /></span>
-              <div>
-                <b>The Source has no recorded versions</b>
-                <p>{sourceEmptyHelp}</p>
-              </div>
+          <div className="vs-calm vs-calm--plain">
+            <span className="vs-calm-ico"><InfoIcon size={20} /></span>
+            <div>
+              <b>Nothing to copy from the Source</b>
+              <p>{sourceEmptyHelp}</p>
+              <Link href={orgPath("/compare")} className="btn btn-secondary btn-sm vs-calm-act">
+                Compare them in Compare &amp; Author
+              </Link>
             </div>
-          ) : inSync ? (
-            <div className="vs-calm">
-              <span className="vs-calm-ico"><CheckIcon size={20} /></span>
-              <div>
-                <b>You’re up-to-date!</b>
-                <p>{upToDateHelp}</p>
-              </div>
+          </div>
+        </div>
+      ) : inSync ? (
+        <div className="card vs-sd">
+          <div className="vs-calm">
+            <span className="vs-calm-ico"><CheckIcon size={20} /></span>
+            <div>
+              <b>You’re up-to-date!</b>
+              <p>{upToDateHelp}</p>
             </div>
-          ) : (
-            <>
-              <h2>Catch the Target up</h2>
-              <div className="vs-chips">
-                <span className="pill pill-pending">{countOf(total, "version")} behind</span>
-                {diff.missingWithoutSql > 0 && (
-                  <span className="pill pill-drift" title="Applied before SQL was stored, so it can't be replayed">
-                    {diff.missingWithoutSql} without stored SQL
-                  </span>
-                )}
+          </div>
+        </div>
+      ) : (
+        // ── Missing list, under each script group ─────────────────────────
+        <div className="card vs-hist" data-tour="sync-missing">
+          <div className="vs-hist-head">
+            <h2>Missing on the Target ({total})</h2>
+            <HelpHint label="Missing on the Target">{listHelp}</HelpHint>
+            {diff.missingWithoutSql > 0 && (
+              <span className="pill pill-drift" title="Applied before SQL was stored, so it can't be replayed">
+                {diff.missingWithoutSql} without stored SQL
+              </span>
+            )}
+            <span className="vs-hist-order">oldest first</span>
+          </div>
+          {groups.map((group) => (
+            <section key={group.name} className="vs-grp" aria-label={`Script group ${group.name}`}>
+              <div className="vs-grp-head">
+                Script group <span className="vs-chip">{group.name}</span>
+                <span className="vs-grp-n">{group.rows.length} missing</span>
               </div>
-              <p className="vs-lead">
-                A replay runs the Source&apos;s own scripts on the Target, in the Source&apos;s order, as one
-                transaction: all apply, or none.
-              </p>
-              {showRunAll && (
-                <button
-                  className="btn btn-primary"
-                  disabled={apply.applying}
-                  title="Replay every version in this list, in one transaction"
-                  onClick={() => apply.onRun(missing)}
-                >
-                  {apply.applying ? <RefreshIcon size={13} className="spin-icon" /> : null}
-                  Run all ({total})…
-                </button>
-              )}
+              <ol>
+                {group.rows.map(({ e, at }) => {
+                  // The Source's own title for this version, or null when it
+                  // would only repeat the version number or the script group.
+                  const title = versionTitle(e.title, e.version, e.scriptName);
+                  return (
+                    <li key={entryKey(e)} className={`vs-row${at < reachable ? " vs-row--run" : ""}`}>
+                      <div className="vs-row-top">
+                        <b>{displayVersion(e.version, true)}</b>
+                        <ChangeLevelPill level={normalizeChangeLevel(e.changeType)} />
+                        {isRetired(e) && <span className="pill pill-drift">Retired</span>}
+                        {title !== null && <span className="vs-row-title">{title}</span>}
+                      </div>
+                      <div className="vs-row-meta">
+                        Recorded on {sourceName || "the Source"}, {fmtDate(e.appliedAt)}
+                      </div>
+                      {e.hasSql ? (
+                        <details className="vs-more">
+                          <summary>Read the SQL</summary>
+                          <pre className="vs-sql">{e.sqlContent}</pre>
+                        </details>
+                      ) : (
+                        <div className="vs-nosql">
+                          <InfoIcon size={14} />
+                          No stored script. This version was applied before SQL was tracked, so it can&apos;t be replayed.
+                        </div>
+                      )}
+                      {at === reachable ? (
+                        <span className="vs-stopnote">
+                          {reach.reason === "retired"
+                            ? "Retired, so it can't be replayed. Runs stop before this version"
+                            : "Runs stop before this version"}
+                        </span>
+                      ) : at > reachable ? (
+                        <span className="vs-stopnote">Can&apos;t be reached yet: runs stop before {stopLabel}</span>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          ))}
+
+          {(stop || (reachable > 0 && (apply.askToRun || !apply.mayRun))) && (
+            <div className="vs-notes">
               {/* Said once, here, rather than as a dead button on every row. */}
               {apply.askToRun && reachable > 0 && (
                 <div className="role-note">
@@ -1092,7 +1201,7 @@ function Result({
                     <div className="title">A replay here needs an Admin&apos;s approval</div>
                     <div className="body">
                       Your role may not run migrations on the Target by itself.
-                      Press Run, and the check asks an Admin to approve that exact replay. Once they do,
+                      Press Replay, and the check asks an Admin to approve that exact replay. Once they do,
                       you can run it once, within 7 days.
                     </div>
                   </div>
@@ -1121,86 +1230,30 @@ function Result({
                   </span>
                 </div>
               )}
-            </>
+            </div>
+          )}
+
+          {showReplay && (
+            <div className="vs-foot">
+              <span>{oneTransactionLine(reachable, total)}</span>
+              <button
+                className="btn btn-primary"
+                disabled={apply.applying}
+                title={
+                  reachable === 1
+                    ? `Replay ${runLabel(missing[0])} onto the Target`
+                    : `Replay ${runLabel(missing[0])} through ${runLabel(missing[reachable - 1])} ` +
+                      "onto the Target, in one transaction"
+                }
+                onClick={() => apply.onRun(missing.slice(0, reachable))}
+              >
+                {apply.applying ? <RefreshIcon size={13} className="spin-icon" /> : null}
+                Replay {countOf(reachable, "version")}
+              </button>
+            </div>
           )}
         </div>
-
-        {/* ── Missing list ─────────────────────────────────────────────────── */}
-        {total > 0 && (
-          <div className="card vs-hist" data-tour="sync-missing">
-            <div className="vs-hist-head">
-              <h2>Missing on the Target ({total})</h2>
-              <HelpHint label="Missing on the Target">{listHelp}</HelpHint>
-            </div>
-            <ol>
-              {missing.map((e, i) => {
-                // The Source's own title for this version, or null when it
-                // would only repeat the version number or the script group.
-                const title = versionTitle(e.title, e.version, e.scriptName);
-                return (
-                  <li key={entryKey(e)} className={`vs-row${i < reachable ? " vs-row--run" : ""}`}>
-                    <span className="vs-mm" aria-hidden="true">{i + 1}</span>
-                    <div className="vs-row-body">
-                      <div className="vs-row-top">
-                        <b>{displayVersion(e.version, true)}</b>
-                        <ChangeLevelPill level={normalizeChangeLevel(e.changeType)} />
-                        {isRetired(e) && <span className="pill pill-drift">Retired</span>}
-                        {title !== null && <span className="vs-row-title">{title}</span>}
-                      </div>
-                      <div className="vs-row-meta">
-                        {e.scriptName} · applied to Source {fmtDate(e.appliedAt)}
-                      </div>
-                      {e.hasSql ? (
-                        <details className="vs-more">
-                          <summary>Read the SQL</summary>
-                          <pre className="vs-sql">{e.sqlContent}</pre>
-                        </details>
-                      ) : (
-                        <div className="vs-nosql">
-                          <InfoIcon size={14} />
-                          No stored script. This version was applied before SQL was tracked, so it can&apos;t be replayed.
-                        </div>
-                      )}
-                      <div className="vs-row-act">
-                        {i < reachable ? (
-                          // The note beside the list says why there is none.
-                          apply.mayRun ? (
-                            <button
-                              className="btn btn-secondary btn-sm"
-                              disabled={apply.applying}
-                              title={
-                                i === 0
-                                  ? `Replay ${runLabel(e)} onto the Target`
-                                  : `Replay the first ${i + 1} versions in this list, ${runLabel(missing[0])} ` +
-                                    `through ${runLabel(e)}, onto the Target in one transaction`
-                              }
-                              onClick={() => apply.onRun(missing.slice(0, i + 1))}
-                            >
-                              {/* Named the way Deploy names its Run buttons: the one
-                                  version, or the first and last with how many. */}
-                              {i === 0
-                                ? `Run ${runLabel(e)}…`
-                                : `Run ${runLabel(missing[0])} → ${runLabel(e)} (${i + 1})…`}
-                            </button>
-                          ) : null
-                        ) : i === reachable ? (
-                          <span className="vs-stopnote">
-                            {reach.reason === "retired"
-                              ? "Retired, so it can't be replayed. Runs stop before this version"
-                              : "Runs stop before this version"}
-                          </span>
-                        ) : (
-                          <span className="vs-stopnote">Can&apos;t be reached yet: runs stop before {stopLabel}</span>
-                        )}
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        )}
-      </div>
+      )}
 
       {/* Versions the Target lacks but is already past */}
       {belowCount > 0 && (
@@ -1227,15 +1280,15 @@ function Result({
         </div>
       )}
 
-      {/* Divergence warning */}
-      {diff.diverged.length > 0 && (
-        <div className="banner vs-amber">
-          <AlertTriangleIcon size={16} className="ico" />
-          <div className="body">
-            <div className="title">{divergedTitle}</div>
-            <div className="help mt-0.5">{divergedHelp}</div>
-            {/* "Review before syncing" needs something to review, so the
-                stored script is one click away here. */}
+      {/* Versions only the Target has. A grey note, not a warning: nothing is
+          wrong, and nothing here touches them. */}
+      {divergedCount > 0 && (
+        <div className="vs-only">
+          <b>{divergedTitle}</b>
+          <p>{divergedHelp}</p>
+          <div className="vs-only-list">
+            <span>Only on the Target:</span>
+            {/* The stored script is one click away, for anyone who wants to read it. */}
             {diff.diverged.map((e) => (
               <details key={entryKey(e)} className="vs-more">
                 <summary>
@@ -1247,6 +1300,9 @@ function Result({
               </details>
             ))}
           </div>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={apply.applying} onClick={onSwap}>
+            <VersionSyncIcon size={14} /> Swap Source and Target
+          </button>
         </div>
       )}
 

@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const performanceHelp: HelpTopic = {
   title: "Performance",
   blurb: "Watch database health, slow queries, indexes and alerts.",
+  flow: [
+    "Pick a schema",
+    "Read the suggestions",
+    "Or analyse a query",
+    "Apply a fix",
+  ],
   purpose:
     "Performance answers three questions about a PostgreSQL database you already have a connection to. " +
     "What is this schema likely to be slow at? Why is this one query slow? What has this schema been doing over time? " +

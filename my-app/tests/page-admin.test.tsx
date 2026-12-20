@@ -381,7 +381,7 @@ describe("the Users tab", () => {
     // The page changes the row before the server has agreed, so it has to go
     // back when the server says no — otherwise the screen says "Viewer" about
     // an account the server still treats as an admin.
-    const adaRow = screen.getByText("ada@example.com").closest(".ad-p") as HTMLElement;
+    const adaRow = screen.getByText("ada@example.com").closest(".adm-p") as HTMLElement;
     expect(adaRow.querySelector(".pill")).toHaveTextContent("Admin");
     // The dropdown lags the pill by a commit: Select keeps its own value and
     // re-seeds from the prop in an effect, so the rollback reaches it on the
@@ -465,7 +465,7 @@ describe("the Users tab", () => {
     await screen.findByText("linus@example.com");
 
     // By the name the admin gave it, not the key it is stored under.
-    const linusRow = screen.getByText("linus@example.com").closest(".ad-p") as HTMLElement;
+    const linusRow = screen.getByText("linus@example.com").closest(".adm-p") as HTMLElement;
     expect(linusRow.querySelector(".pill")).toHaveTextContent("QA Lead");
 
     fireEvent.click(screen.getByRole("combobox", { name: "Role for grace@example.com" }));
@@ -477,7 +477,7 @@ describe("the Users tab", () => {
         body: JSON.stringify({ userId: 2, role: "qa-lead" }),
       })
     );
-    const graceRow = screen.getByText("grace@example.com").closest(".ad-p") as HTMLElement;
+    const graceRow = screen.getByText("grace@example.com").closest(".adm-p") as HTMLElement;
     expect(graceRow.querySelector(".pill")).toHaveTextContent("QA Lead");
     await flushAsync();
   });
@@ -510,7 +510,7 @@ describe("the Users tab", () => {
     render(<AdminPage />);
     await screen.findByText("ada@example.com");
 
-    const adaRow = screen.getByText("ada@example.com").closest(".ad-p") as HTMLElement;
+    const adaRow = screen.getByText("ada@example.com").closest(".adm-p") as HTMLElement;
     expect(adaRow).toHaveTextContent("Admin can do things your role can't");
     expect(screen.queryByRole("combobox", { name: "Role for ada@example.com" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove ada@example.com" })).not.toBeInTheDocument();
@@ -1050,7 +1050,7 @@ describe("the Roles & permissions tab", () => {
     // as it appears.
     const note =
       "Also turned on “See saved connections”, because “Edit or test a saved connection” needs it.";
-    expect(screen.getByText(note, { selector: ".ad-perm-hint__text" })).toBeInTheDocument();
+    expect(screen.getByText(note, { selector: ".adm-perm-hint__text" })).toBeInTheDocument();
     expect(
       within(screen.getByRole("group", { name: "What QA Lead can do" })).getByRole("status")
     ).toHaveTextContent(note);
@@ -1083,7 +1083,7 @@ describe("the Roles & permissions tab", () => {
       screen.getByText(
         "Also turned off “Add a connection” and “Edit or test a saved connection”, " +
           "because they need “See saved connections”.",
-        { selector: ".ad-perm-hint__text" }
+        { selector: ".adm-perm-hint__text" }
       )
     ).toBeInTheDocument();
 

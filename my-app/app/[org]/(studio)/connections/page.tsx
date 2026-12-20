@@ -1151,7 +1151,7 @@ export default function ConnectionsPage() {
             </span>
             <div className="flex-1">{syncNotice}</div>
             <button
-              className="btn btn-ghost btn-sm cn-tap"
+              className="btn btn-ghost btn-sm btn-icon cn-tap"
               onClick={() => setSyncNotice(null)}
               aria-label="Dismiss"
               type="button"
@@ -1410,7 +1410,7 @@ export default function ConnectionsPage() {
               </div>
             </div>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={() => setDrawerOpen(false)} aria-label="Close">
+          <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setDrawerOpen(false)} aria-label="Close">
             <XIcon size={14} />
           </button>
         </div>
@@ -1650,7 +1650,7 @@ export default function ConnectionsPage() {
                       {...fieldProps("password")}
                     />
                     <button
-                      className="btn btn-ghost btn-xs"
+                      className="btn btn-ghost btn-xs btn-icon"
                       style={{ position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)" }}
                       onClick={() => setShowPassword((s) => !s)}
                       type="button"

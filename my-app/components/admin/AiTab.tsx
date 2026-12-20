@@ -90,7 +90,7 @@ export function AiTab({ active }: { active: boolean }) {
 
   if (loadError && !view) {
     return (
-      <div className="ad-note ai-admin" role="alert">
+      <div className="adm-note ai-admin" role="alert">
         <AlertCircleIcon size={15} className="ico" />
         <div>
           <div className="title">{"Couldn't load the AI settings"}</div>
@@ -115,7 +115,7 @@ export function AiTab({ active }: { active: boolean }) {
   return (
     <div className="ai-admin space-y-6">
       {actionError && (
-        <div className="ad-note" role="alert">
+        <div className="adm-note" role="alert">
           <AlertCircleIcon size={15} className="ico" />
           <div>
             <div className="title">{"Couldn't save"}</div>
@@ -125,7 +125,7 @@ export function AiTab({ active }: { active: boolean }) {
       )}
 
       {!setup.configured && !view.orgKey && (
-        <div className="ad-note">
+        <div className="adm-note">
           <InfoIcon size={15} className="ico" />
           <div>
             <div className="title">No AI service is set up on this server</div>
@@ -138,9 +138,9 @@ export function AiTab({ active }: { active: boolean }) {
         </div>
       )}
 
-      <Card className="ad-aim p-5 sm:p-6">
+      <Card className="adm-aim p-5 sm:p-6">
         <div className="flex items-center">
-          <h3 className="ad-aim__title">AI assistance</h3>
+          <h3 className="adm-aim__title">AI assistance</h3>
           <HelpHint label="What is sent">
             {`${SENT} Every answer is checked before it is shown, and nothing runs without approval.`}
           </HelpHint>
@@ -183,11 +183,11 @@ export function AiTab({ active }: { active: boolean }) {
       />
 
       <Card className="p-4 sm:p-5">
-        <h3 className="ad-h">Features</h3>
-        <ul className={view.enabled ? "ad-feats" : "ad-feats off"}>
+        <h3 className="adm-h">Features</h3>
+        <ul className={view.enabled ? "adm-feats" : "adm-feats off"}>
           {view.features.map((feature) => (
             <li key={feature.key}>
-              <label className="ad-feat">
+              <label className="adm-feat">
                 <input
                   type="checkbox"
                   role="switch"
@@ -232,7 +232,7 @@ function UsageCard({ view }: { view: AiAdminView }) {
   if (!usage) {
     return (
       <Card className="p-4 sm:p-5">
-        <h3 className="ad-h">Use</h3>
+        <h3 className="adm-h">Use</h3>
         <p className="text-[13px] mt-2" style={{ color: "var(--text-2)" }}>
           The use figures could not be read just now.
         </p>
@@ -244,7 +244,7 @@ function UsageCard({ view }: { view: AiAdminView }) {
     <Card className="p-4 sm:p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-center">
-          <h3 className="ad-h">{`Use in the last ${usage.days} days`}</h3>
+          <h3 className="adm-h">{`Use in the last ${usage.days} days`}</h3>
           <HelpHint label="Use figures">
             One request to the AI service is one call, retries included. Saved answers cost nothing.
             Failed means no usable answer: the service was busy, out of allowance or too slow, or the
@@ -263,7 +263,7 @@ function UsageCard({ view }: { view: AiAdminView }) {
         </p>
       ) : (
         <div className="mt-3 overflow-x-auto">
-          <table className="responsive-table ad-use w-full">
+          <table className="responsive-table adm-use w-full">
             <thead>
               <tr className="text-left" style={{ color: "var(--text-3)", borderBottom: "1px solid var(--border)" }}>
                 {["Feature", "Calls", "Saved", "Failed", "Tokens in / out", "Median", "Slowest 5%", "Thumbs"].map(

@@ -121,7 +121,7 @@ export function Drawer({
                 </h4>
                 {badge}
               </div>
-              <button className="btn btn-ghost btn-sm" aria-label="Close" onClick={onClose}>
+              <button className="btn btn-ghost btn-sm btn-icon" aria-label="Close" onClick={onClose}>
                 ✕
               </button>
             </div>

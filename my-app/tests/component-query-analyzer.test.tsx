@@ -15,7 +15,7 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 jest.mock("next-auth/react", () => require("./helpers/render-page").sessionStubs);
 
-import { QueryAnalyzer } from "@/components/studio/QueryAnalyzer";
+import { QueryAnalyzer, tableQuery } from "@/components/studio/QueryAnalyzer";
 import type { PerfTarget } from "@/components/studio/PerfTargetPicker";
 import { readPlan } from "@/lib/performance/query-analysis";
 import type { AnalyzeView } from "@/lib/performance/query-analysis";
@@ -84,6 +84,20 @@ function analyse() {
   fireEvent.click(screen.getByRole("button", { name: /Analyse|Run and measure/ }));
 }
 
+/** The analyses sent, leaving out the read of the schema's table names. */
+const analyses = () => fetchCalls.filter((call) => call.url.includes("/api/performance/analyze"));
+
+/** The read of a schema's table names, answered with these tables. */
+function tablesRoute(names: string[]) {
+  return {
+    match: "/api/schema/snapshot",
+    body: { snapshot: { database: "shop", schema: "public", tables: names.map((name) => ({ name })) } },
+  };
+}
+
+/** The "Start from a table" row, or null when it is hidden. */
+const startRow = () => screen.queryByRole("group", { name: "Start from a table" });
+
 beforeEach(() => resetPageState());
 afterEach(() => cleanup());
 
@@ -103,7 +117,7 @@ describe("the answer belongs to one target", () => {
     // No request went with the move: this screen only asks when asked to, and
     // a picker change silently re-running a query against another database
     // would be a worse answer to the same problem.
-    expect(fetchCalls).toHaveLength(1);
+    expect(analyses()).toHaveLength(1);
   });
 
   it("keeps a refused answer with its target too", async () => {
@@ -142,7 +156,7 @@ describe("the answer belongs to one target", () => {
     const button = screen.getByRole("button", { name: "Analysing…" });
     expect(button).toBeDisabled();
     fireEvent.click(button);
-    expect(fetchCalls).toHaveLength(1);
+    expect(analyses()).toHaveLength(1);
 
     // And when it does come back it is still staging's answer, so the reader
     // now looking at production is not shown it.
@@ -169,8 +183,8 @@ describe("running the query", () => {
     ).toBeInTheDocument();
 
     analyse();
-    await waitFor(() => expect(fetchCalls).toHaveLength(1));
-    expect(JSON.parse(String(fetchCalls[0].body)).measure).toBe(false);
+    await waitFor(() => expect(analyses()).toHaveLength(1));
+    expect(JSON.parse(String(analyses()[0].body)).measure).toBe(false);
   });
 
   it("offers measuring to a viewer once an admin allows Performance: Run", async () => {
@@ -194,13 +208,13 @@ describe("running the query", () => {
 
     analyse();
     expect(await screen.findByText("Ran in 3.1 ms")).toBeInTheDocument();
-    expect(JSON.parse(String(fetchCalls[0].body)).measure).toBe(true);
+    expect(JSON.parse(String(analyses()[0].body)).measure).toBe(true);
   });
 
   it("asks nothing until there is a query to ask about", () => {
     render(<QueryAnalyzer target={STAGING} />);
     expect(screen.getByRole("button", { name: "Analyse" })).toBeDisabled();
-    expect(fetchCalls).toEqual([]);
+    expect(analyses()).toEqual([]);
   });
 
   it("says what to do first when no target is picked", () => {
@@ -209,5 +223,91 @@ describe("running the query", () => {
       screen.getByText(/Choose a PostgreSQL connection and a schema above/)
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Analyse" })).not.toBeInTheDocument();
+  });
+});
+
+describe("starting from a table", () => {
+  it("offers the schema's tables, and a chip fills the box with a query that only reads", async () => {
+    setRoutes([tablesRoute(["orders", "customers"])]);
+    render(<QueryAnalyzer target={STAGING} />);
+
+    const chip = await screen.findByRole("button", { name: "orders" });
+    expect(screen.getByText("No query to hand? Start from a table:")).toBeInTheDocument();
+    expect(fetchCalls[0].url).toBe("/api/schema/snapshot?connectionId=1&schema=public");
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(chip);
+    expect(screen.getByLabelText("Query")).toHaveValue("SELECT * FROM public.orders LIMIT 100;");
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "customers" })).toHaveAttribute("aria-pressed", "false");
+    // Filling the box sends nothing: the reader still presses Analyse.
+    expect(analyses()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Analyse" })).toBeEnabled();
+
+    // Typing over it is no longer that table's starter query.
+    fireEvent.change(screen.getByLabelText("Query"), { target: { value: SQL } });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("quotes a name that needs it", () => {
+    expect(tableQuery("public", "orders")).toBe("SELECT * FROM public.orders LIMIT 100;");
+    expect(tableQuery("Sales", "Order Items")).toBe('SELECT * FROM "Sales"."Order Items" LIMIT 100;');
+  });
+
+  it("shows eight chips at most", async () => {
+    setRoutes([tablesRoute(Array.from({ length: 12 }, (_, i) => `table_${i + 1}`))]);
+    render(<QueryAnalyzer target={STAGING} />);
+
+    await screen.findByRole("button", { name: "table_1" });
+    expect(startRow()!.querySelectorAll("button")).toHaveLength(8);
+    expect(screen.queryByRole("button", { name: "table_9" })).not.toBeInTheDocument();
+  });
+
+  it("hides the row when the schema has no tables", async () => {
+    setRoutes([tablesRoute([])]);
+    render(<QueryAnalyzer target={STAGING} />);
+    await flushAsync();
+    expect(startRow()).not.toBeInTheDocument();
+  });
+
+  it("hides the row when the tables cannot be read", async () => {
+    setRoutes([{ match: "/api/schema/snapshot", status: 500, body: { error: "Could not read the schema." } }]);
+    const { unmount } = render(<QueryAnalyzer target={STAGING} />);
+    await flushAsync();
+    expect(startRow()).not.toBeInTheDocument();
+    unmount();
+
+    setRoutes([{ match: "/api/schema/snapshot", networkError: true }]);
+    render(<QueryAnalyzer target={STAGING} />);
+    await flushAsync();
+    expect(startRow()).not.toBeInTheDocument();
+  });
+
+  it("reads the tables again when the schema changes, and drops a late answer for the old one", async () => {
+    const reports: PerfTarget = { ...STAGING, schema: "reports" };
+    setRoutes([
+      {
+        match: "/api/schema/snapshot",
+        body: (url: string) => ({
+          snapshot: { tables: [{ name: url.includes("schema=reports") ? "monthly" : "orders" }] },
+        }),
+      },
+    ]);
+    // The first read, for public, is held back until the picker has moved on.
+    const release = holdNext("/api/schema/snapshot");
+    const { rerender } = render(<QueryAnalyzer target={STAGING} />);
+    rerender(<QueryAnalyzer target={reports} />);
+
+    const chip = await screen.findByRole("button", { name: "monthly" });
+    release();
+    await flushAsync();
+    expect(screen.queryByRole("button", { name: "orders" })).not.toBeInTheDocument();
+
+    fireEvent.click(chip);
+    expect(screen.getByLabelText("Query")).toHaveValue("SELECT * FROM reports.monthly LIMIT 100;");
+    expect(fetchCalls.map((call) => call.url)).toEqual([
+      "/api/schema/snapshot?connectionId=1&schema=public",
+      "/api/schema/snapshot?connectionId=1&schema=reports",
+    ]);
   });
 });

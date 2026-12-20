@@ -1,5 +1,6 @@
 import NextAuth from "next-auth";
 import { authConfig, entraConfigured } from "./auth.config";
+import { withSignInLimit } from "./lib/auth/session-limit";
 import { identityFrom, resolveIdentity } from "@/lib/auth/accounts-db";
 
 export { entraConfigured };
@@ -60,10 +61,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
      * A token with no profile ID (one from before this, or from a sign-in that
      * never finished) reads as signed out everywhere, and its owner signs in
      * again.
+     *
+     * It also ends the sign-in 8 hours after it began, however busy the person
+     * is (lib/auth/session-limit.ts).
      */
     jwt({ token, user }) {
       if (user?.id && /^\d+$/.test(user.id)) token.profileId = Number(user.id);
-      return token;
+      return withSignInLimit(token, Boolean(user));
     },
 
     /**
@@ -109,5 +113,7 @@ import type {} from "next-auth/jwt";
 declare module "next-auth/jwt" {
   interface JWT {
     profileId?: number;
+    /** When this person signed in, in seconds since 1970. See lib/auth/session-limit.ts. */
+    signedInAt?: number;
   }
 }

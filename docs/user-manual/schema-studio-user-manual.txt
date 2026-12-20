@@ -71,6 +71,10 @@ SIGN IN FLOW
   4. You come back signed in. If you already belong to an organization, you
      land on its Dashboard.
 
+A sign-in lasts 8 hours from the moment you sign in, however much you use the
+app in between. After that the next page you open is the login page, and you
+sign in again the same way.
+
 If the server you're using has no sign-in keys at all, the login page says
 "Single sign-on is not set up." and names the values the server needs. The
 Microsoft button is shown switched off, rather than failing when you press it.
@@ -467,12 +471,16 @@ stored in the target schema's `script_patch` table:
 
 VERSION SYNC
 ------------
-Go to Version Sync (left sidebar). This compares two schemas' ledgers.
+Go to Version Sync (left sidebar). It copies the versions one schema has onto
+another that is behind, so both end up the same. A version is one script run
+by Deploy, by Quick run or by a replay here. Versions live in script groups:
+one group per Migration name, numbered v1, v2, v3. The "What is a version?"
+note on the page says the same.
 
-  1. Pick a Source: a connection and a schema (ahead, has more versions
-     applied)
-  2. Pick a Target the same way (behind, missing some versions). The button
-     between the two pickers swaps Source and Target.
+  1. Under "1 · Source, the one ahead", pick a connection and a schema: the
+     one that has more versions applied
+  2. Under "2 · Target, the one behind", pick the one that is missing some.
+     The button between the two pickers swaps Source and Target.
 
 There is no button to start it: as soon as both are picked, the page reads
 both ledgers and shows:
@@ -480,27 +488,30 @@ both ledgers and shows:
     the order the Source ran them (these can be replayed)
   • "Cannot be replayed forward": versions the Target is already at or above.
     A replay only moves forward, so the server refuses these.
-  • "The Target has N versions the Source doesn't": usually normal, for
+  • "The Target has N versions the Source never ran": usually normal, for
     example when the Target got them from Deploy or Quick run and the Source
     was changed by hand. Version Sync never runs or undoes them. To check
     whether the two schemas match, compare them in Compare & Author.
   • "You’re up-to-date!" when the Target has every version the Source has
+  • "Nothing to copy from the Source" when the Source has no versions at all
 
 A missing version that was retired on Deploy (section 10) has a "Retired"
-pill and no "Run" button. A retired version can't be run on a database, so a
-replay stops before it. The rows after it say they can't be reached yet. The
+pill. A retired version can't be run on a database, so a replay stops before
+it: the page says "A run stops before" that version, and the ones after it
+wait behind it. The
 page gives the reason and what to do: replay the versions before it, and to
 bring the retired one back, delete its retired note in GitHub and reload the
 page.
 
 REPLAYING VERSIONS
 ------------------
-  1. The missing versions are listed in the order they will run
-  2. Each row has a "Run" button. It replays the versions from the top of the
-     list down to that row, because a later version may depend on an earlier
-     one. A button above the list replays every version in the list, in one
-     transaction.
-  3. Pressing one opens the "Replay" dialog. Nothing has run yet. It shows
+  1. "Missing on the Target" lists the missing versions under each script
+     group, oldest first, in the order they will run
+  2. The "Replay N versions" button under the list replays them all in one
+     transaction: all of them run or none does. If a run must stop before a
+     version (a retired one, or one with no stored SQL), the button counts
+     only the versions before it.
+  3. Pressing it opens the "Replay" dialog. Nothing has run yet. It shows
      "What runs, in order", the Target it runs on, and a warning for each
      risk worth reading first: breaking migrations, statements that delete
      rows, and a drift check that did not pass. A warning does not stop the

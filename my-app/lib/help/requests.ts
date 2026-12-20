@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const requestsHelp: HelpTopic = {
   title: "Requests",
   blurb: "What needs you and what you asked for. Ask for what your role can't do.",
+  flow: [
+    "Someone asks",
+    "An approver sees it",
+    "Approve or decline",
+    "The asker is told",
+  ],
   purpose:
     "Requests is where you ask for something your role can't do yet, and where the people who can answer see what is waiting. " +
     "Runs that need an approval, or are ready to run, show here too. " +

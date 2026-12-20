@@ -53,7 +53,7 @@ export default function AdminPage() {
 
   if (loading) {
     return (
-      <div className="ad-page max-w-[1100px] mx-auto px-4 sm:px-8 py-8 sm:py-10">
+      <div className="adm-page max-w-[1100px] mx-auto px-4 sm:px-8 py-8 sm:py-10">
         <Skeleton width={140} height={14} />
         <Skeleton width={220} height={28} className="mt-3" />
         <div className="space-y-3 mt-8">
@@ -87,7 +87,7 @@ export default function AdminPage() {
   }
 
   return (
-    <div className="ad-page max-w-[1100px] mx-auto px-4 sm:px-8 py-8 sm:py-10">
+    <div className="adm-page max-w-[1100px] mx-auto px-4 sm:px-8 py-8 sm:py-10">
       <PageHeader page="/admin">
         {tab !== null && (
           // Help's "Show me" lights up this row by its data-tour name. On a
@@ -109,8 +109,8 @@ export default function AdminPage() {
         // Only a fallback: the layout's <AuthGuard feature={["users", "roles",
         // "organization", "github"]}> is what really turns away a role that may
         // read no tab.
-        <div className="card ad-stop">
-          <span className="ad-stop__lock" aria-hidden>
+        <div className="card adm-stop">
+          <span className="adm-stop__lock" aria-hidden>
             <LockIcon size={22} />
           </span>
           <h2>{"You can't manage users or roles"}</h2>
@@ -130,7 +130,7 @@ export default function AdminPage() {
               id={`admin-panel-${t.key}`}
               aria-labelledby={`admin-tab-${t.key}`}
               hidden={tab !== t.key}
-              className="ad-panel"
+              className="adm-panel"
             >
               {t.key === "users" ? (
                 <UsersTab active={tab === "users"} />

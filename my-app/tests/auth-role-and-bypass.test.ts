@@ -31,6 +31,7 @@ type Token = {
   email?: string | null;
   name?: string | null;
   profileId?: number;
+  signedInAt?: number;
   [claim: string]: unknown;
 };
 type Person = { id?: string | null; email?: string | null; name?: string | null };
@@ -201,14 +202,14 @@ describe("the sign-in callbacks in auth.ts", () => {
     const token = callbacks.jwt({ token: { ...UMER }, user: { id: "41", ...UMER } });
     // A plain answer, not a promise: there is nothing to wait for.
     expect(token).not.toBeInstanceOf(Promise);
-    expect(token).toEqual({ ...UMER, profileId: 41 });
+    expect(token).toEqual({ ...UMER, profileId: 41, signedInAt: expect.any(Number) });
     expect(mockResolveIdentity).not.toHaveBeenCalled();
   });
 
   it("leaves the token alone on every later request, so a removed member stays removed", () => {
     // The callback runs again on every request that reads the session, long
     // after sign-in, with no `user`. Nothing there may add the person back.
-    const signedIn = { ...UMER, profileId: 41 };
+    const signedIn = { ...UMER, profileId: 41, signedInAt: Math.floor(Date.now() / 1000) - 60 };
     expect(callbacks.jwt({ token: { ...signedIn } })).toEqual(signedIn);
   });
 
@@ -216,7 +217,7 @@ describe("the sign-in callbacks in auth.ts", () => {
     // signIn replaces it, so seeing one here means signIn never finished. A
     // token without a profile id reads as signed out everywhere.
     const token = callbacks.jwt({ token: { ...UMER }, user: { id: "a-random-id-from-auth-js", ...UMER } });
-    expect(token).toEqual(UMER);
+    expect(token).toEqual({ ...UMER, signedInAt: expect.any(Number) });
   });
 
   it("puts who the person is in the session, and nothing about what they may do", () => {

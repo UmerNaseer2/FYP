@@ -256,8 +256,8 @@ export function UsersTab({ active }: { active: boolean }) {
   const rolesInUse = new Set(users.map((u) => u.role)).size;
 
   return (
-    <div className="ad-stack">
-      <div className="ad-intro">
+    <div className="adm-stack">
+      <div className="adm-intro">
         <p>Give people a role, or remove them from this organization.</p>
         <Button
           variant="ghost"
@@ -274,7 +274,7 @@ export function UsersTab({ active }: { active: boolean }) {
           the same stand-in admin, who has no row here. Said once above the
           list, or by the empty state when there is no list. */}
       {bypass && !empty && (
-        <div className="ad-note">
+        <div className="adm-note">
           <InfoIcon size={15} className="ico" />
           <div>
             <div className="title">
@@ -291,7 +291,7 @@ export function UsersTab({ active }: { active: boolean }) {
       )}
 
       {actionError && (
-        <div className="ad-note ad-note--bad" role="alert">
+        <div className="adm-note adm-note--bad" role="alert">
           <AlertTriangleIcon size={15} className="ico" />
           <div className="body">{actionError}</div>
         </div>
@@ -347,7 +347,7 @@ export function UsersTab({ active }: { active: boolean }) {
           list does not say "0 people" above an empty state that says the same. */}
       {phase === "ready" && users.length > 0 && (
         <>
-          <ul className="card ad-sum" aria-label="This organization in numbers">
+          <ul className="card adm-sum" aria-label="This organization in numbers">
             <li>
               <b>{users.length}</b> {users.length === 1 ? "person" : "people"}
             </li>
@@ -359,12 +359,12 @@ export function UsersTab({ active }: { active: boolean }) {
             </li>
           </ul>
 
-          <div className="card ad-list">
-            <div className="ad-lh">
+          <div className="card adm-list">
+            <div className="adm-lh">
               <h2>People</h2>
               <input
                 type="search"
-                className="ad-q"
+                className="adm-q"
                 aria-label="Search people"
                 placeholder="Search by name, email or role"
                 value={search}
@@ -372,7 +372,7 @@ export function UsersTab({ active }: { active: boolean }) {
               />
             </div>
             {shownUsers.length === 0 && (
-              <p className="ad-none" role="status">
+              <p className="adm-none" role="status">
                 Nobody here matches that search.
               </p>
             )}
@@ -380,14 +380,14 @@ export function UsersTab({ active }: { active: boolean }) {
               const isYou = currentUser?.email === u.email;
               const reachable = inReach(u.role);
               return (
-                <div key={u.id} className="ad-p">
-                  <span className="ad-av" aria-hidden>
+                <div key={u.id} className="adm-p">
+                  <span className="adm-av" aria-hidden>
                     {initialsOf(u.email)}
                   </span>
-                  <div className="ad-p__who">
+                  <div className="adm-p__who">
                     <div className="flex items-center gap-2 flex-wrap">
                       <b className="truncate" title={u.name || u.email}>{u.name || u.email}</b>
-                      {isYou && <span className="ad-tag">You</span>}
+                      {isYou && <span className="adm-tag">You</span>}
                     </div>
                     {u.name && u.name !== u.email && <small title={u.email}>{u.email}</small>}
                     <div className="mt-1">
@@ -400,15 +400,15 @@ export function UsersTab({ active }: { active: boolean }) {
                   {/* Your own row is read-only so you can't demote or delete
                       yourself into a lockout. */}
                   {isYou ? (
-                    <span className="ad-p__fx">Your account</span>
+                    <span className="adm-p__fx">Your account</span>
                   ) : !reachable ? (
                     (canChangeRoles || canRemove) && (
-                      <span className="ad-p__fx">{`${labelOf(u.role)} can do things your role can't`}</span>
+                      <span className="adm-p__fx">{`${labelOf(u.role)} can do things your role can't`}</span>
                     )
                   ) : (
                     (canChangeRoles || canRemove) && (
                       // This box holds the width: .ds-select sets its own, and a Tailwind width on it would lose.
-                      <div className="ad-p__act">
+                      <div className="adm-p__act">
                         {canChangeRoles && (
                           <Select
                             variant="input"
@@ -424,6 +424,8 @@ export function UsersTab({ active }: { active: boolean }) {
                           <Button
                             variant="ghost"
                             size="sm"
+                            // Bare while it shows only the bin; the "Removing…" text needs its width.
+                            className={deleting === u.id ? "" : "btn-icon"}
                             aria-label={`Remove ${u.email}`}
                             title={busy ? "Waiting for the current change to finish" : "Remove access"}
                             disabled={busy}

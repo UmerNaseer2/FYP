@@ -10,7 +10,7 @@ export const adminHelp: HelpTopic = {
     "It has up to five tabs, and each tab shows only to a role allowed to see it. " +
     "On a new install that is the Admin role alone.",
   steps: [
-    { text: "Open Admin from the sidebar and pick a tab. You see only the tabs your role may open.", target: anchor("admin-tabs", ".ad-page [role=\"tablist\"]") },
+    { text: "Open Admin from the sidebar and pick a tab. You see only the tabs your role may open.", target: anchor("admin-tabs", ".adm-page [role=\"tablist\"]") },
     "On Roles & permissions, pick a role or press New role, turn on what it may do, then press Save changes.",
     "On Users, give each person a role with the role picker. The change applies straight away.",
     { text: "Under the list of users, make an invitation, then copy its link and send it yourself. The app sends no email.", target: anchor("invite-people") },

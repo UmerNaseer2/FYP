@@ -456,12 +456,15 @@ body {
 .btn-lg { min-height:48px; padding:0 22px; font-size:15.5px; font-family:var(--display); font-weight:700; letter-spacing:-.01em; }
 .btn-icon { padding:0; width:34px; min-height:34px; height:34px; flex:none; }
 .btn-sm.btn-icon { width:32px; min-height:32px; height:32px; }
+.btn-xs.btn-icon { width:26px; min-height:26px; height:26px; }
 .btn-primary    { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:700; }
 .btn-primary:hover    { transform:translateY(-2px); box-shadow:var(--go-glow); }
 .btn-primary:active   { transform:none; }
 .btn-secondary  { background:transparent; color:var(--text); border-color:var(--text); }
 .btn-secondary:hover  { background:var(--pill); color:var(--on-pill); border-color:var(--pill); }
-.btn-ghost      { background:transparent; color:var(--text-2); border-color:transparent; }
+/* The ghost button keeps a quiet fill and the edge text fields use, so it reads as a button
+   before anyone hovers it (testers took the borderless one for plain text). */
+.btn-ghost      { background:var(--surface-2); color:var(--text-2); border-color:var(--line-strong); }
 .btn-ghost:hover      { background:var(--surface-3); color:var(--text); }
 .btn-destructive{ background:var(--break); color:var(--text-inv); border-color:var(--break); }
 .btn-destructive:hover{ transform:translateY(-2px); }
@@ -470,8 +473,11 @@ body {
 .btn-primary[disabled]:hover,
 .btn-destructive[disabled]:hover { transform:none; box-shadow:none; }
 .btn-secondary[disabled]:hover  { background:var(--surface-2); color:var(--text-3); border-color:var(--surface-2); }
-.btn-ghost[disabled]  { background:transparent; border-color:transparent; }
-.btn-ghost[disabled]:hover      { background:transparent; color:var(--text-3); }
+.btn-ghost[disabled]  { background:var(--surface-2); border-color:var(--border); }
+.btn-ghost[disabled]:hover      { background:var(--surface-2); color:var(--text-3); }
+/* An icon-only ghost button, such as a close X, stays bare: the icon is its shape. */
+.btn-ghost.btn-icon { background:transparent; border-color:transparent; }
+.btn-ghost.btn-icon:not([disabled]):hover { background:var(--surface-3); color:var(--text); }
 
 /* ——— Cards / surfaces ———
    Atelier cards float on the paper with a soft lift instead of a hard border
@@ -1089,6 +1095,8 @@ summary.obj-header::-webkit-details-marker { display:none; }
                background: color-mix(in oklab, var(--drift) 8%, transparent);
                border:1px solid color-mix(in oklab, var(--drift) 35%, transparent); font-size:12.5px; color:var(--text); }
 .warn-inline .ico { color:var(--drift); flex:none; margin-top:1px; }
+/* A long file path or name wraps inside the notice instead of running past it. */
+.warn-inline > div { min-width:0; overflow-wrap:anywhere; }
 /* Same two-line shape .banner has, so a panel can swap between the two when the
    risk is real but held back — see DataCompare's drop banner. */
 .warn-inline .title { color:var(--drift); font-weight:600; font-size:12.5px; }
@@ -1117,9 +1125,9 @@ summary.obj-header::-webkit-details-marker { display:none; }
 /* The Admin AI tab. Its use table keeps whole words (a table sized by its
    content would split the headings mid-word) and scrolls sideways instead. */
 .ai-admin { min-width:0; overflow-wrap:anywhere; }
-.ai-admin .ad-use { overflow-wrap:break-word; }
+.ai-admin .adm-use { overflow-wrap:break-word; }
 /* On phones that table turns into cards (.responsive-table), where breaking anywhere is safe again. */
-@media (max-width: 640px) { .ai-admin .ad-use { overflow-wrap:anywhere; } }
+@media (max-width: 640px) { .ai-admin .adm-use { overflow-wrap:anywhere; } }
 
 /* Risk warning: the block in front of SQL that runs on a live database.
    Louder than .warn-inline on purpose, so it is read before the button. */
@@ -2037,3 +2045,7 @@ html[data-intro="landing"] #main-content { animation:bt-rise 640ms var(--ease-ou
   .tr-path li, .tr-path i, .tr-path li + li::before { animation-duration: .01s; animation-delay: 0s; }
 }
 @media print { .tour, .tr-hi { display: none !important; } }
+
+/* The tour's kicker now names the page too ("Migration › Compare & Author"),
+   so on a narrow card the words may wrap. The "6 of 9" count never does. */
+.tr-k em { flex: none; white-space: nowrap; }

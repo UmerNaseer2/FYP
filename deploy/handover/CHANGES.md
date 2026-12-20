@@ -3,6 +3,39 @@
 The version shows beside the app's name at the top of the left sidebar, and
 in the image's name (`docker image ls schema-studio-app`).
 
+## 2.1.2
+
+Fixes from the third round of testing.
+
+- **The Admin page works with an ad blocker on.** Ad blockers (uBlock
+  Origin, AdBlock Plus, AdGuard, Brave) hide anything whose style name starts
+  with `ad-`, and the Admin page used `ad-` names, so it showed up blank. The
+  names now start with `adm-`, and a test fails if a name an ad blocker hides
+  comes back.
+- **A sign-in lasts 8 hours.** It used to last 30 days. After 8 hours the
+  next page opened is the login page. Everyone signs in once more after this
+  update, because older sign-ins carry no start time.
+- **Buttons look like buttons.** Quiet buttons now have a fill and an edge
+  instead of plain text. Acknowledge on Drift and Plan a rollback on Deploy
+  are full buttons with an icon, and an acknowledged drift shows a green
+  "Acknowledged" label.
+- **Version Sync explains itself.** Three numbered steps, plain labels for
+  the Source (the one ahead) and the Target (the one behind), a note on what
+  a version is, and clearer cards for when the Target has versions the Source
+  never ran or the Source has none. One "Replay" button under the list now
+  replays every missing version it can reach, in one transaction, instead of
+  a "Run" button on each row.
+- **Help shows how each page works.** Each page's Help has a short animated
+  "How it works" strip (it stands still when the computer asks for less
+  motion) and a "How the pages fit together" map of every page.
+- **Small hints.** After a push, a note says GitHub shows Page not found for
+  a private repository unless you are signed in to GitHub. Performance offers
+  table chips that write a starter query. The Migration name field explains
+  script groups. Each tour stop names the page it is on.
+- A long file path in the push notice wraps instead of running out of the
+  box, the summary tiles of a printed comparison no longer squeeze their
+  words, and the printed footnote reads more simply.
+
 ## 2.1.1
 
 - **Renamed tables say what happens.** On Compare, a table matched under a

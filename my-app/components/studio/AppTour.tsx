@@ -25,6 +25,7 @@ import {
   readTourMemory,
   readTourParam,
   stopCountWords,
+  stopKickerLine,
   tourPicks,
   tourStops,
   withoutTourParam,
@@ -36,6 +37,7 @@ import {
   type TourStop,
 } from "@/lib/ui/tour";
 import { useAiFeature } from "./AiPanel";
+import { NAV_ITEMS } from "./nav";
 
 type AppTourProps = {
   /** The pages on this person's rail, without the organization ("/compare"). */
@@ -388,7 +390,7 @@ function TourLayer({ session, orgSlug, orgName, pages, role, can, onClose }: Tou
               <i aria-hidden="true">
                 <TourGlyph icon={stop.icon} size={16} />
               </i>
-              {stop.kicker}
+              {stopKickerLine(stop, NAV_ITEMS)}
               <em>
                 {index + 1} of {stops.length}
               </em>

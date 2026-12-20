@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const connectionsHelp: HelpTopic = {
   title: "Connections",
   blurb: "Save the PostgreSQL databases this organization works with, and test that they answer.",
+  flow: [
+    "Add a database",
+    "Test it",
+    "Pick its schemas",
+    "Use it on every page",
+  ],
   purpose:
     "A connection is one saved database on a PostgreSQL server this app can reach, local or hosted. Compare, Drift and Deploy all read through connections, so this is the first thing to set up. Passwords are encrypted when saved and are never shown again.",
   steps: [

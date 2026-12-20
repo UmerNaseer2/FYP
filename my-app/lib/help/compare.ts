@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const compareHelp: HelpTopic = {
   title: "Compare & Author",
   blurb: "Compare one source schema with one or more targets and get editable SQL.",
+  flow: [
+    "Pick Source and Target",
+    "See what differs",
+    "Get the script",
+    "Save it",
+  ],
   purpose:
     "Compare one source schema with up to six target schemas. Each target gets its own report of the differences and its own script that makes that target match the source. Comparing changes nothing in either database, and you can edit the script before you save it.",
   steps: [

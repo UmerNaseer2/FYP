@@ -7,7 +7,17 @@
  * steps, the page's words explained, and at least one common problem.
  */
 import { NAV_ITEMS } from "@/components/studio/nav";
-import { BLURB_MAX_WORDS, GENERAL_HELP, HELP_TOPICS, helpForPage, helpForPath, stepTarget, stepText } from "@/lib/help";
+import {
+  BLURB_MAX_WORDS,
+  GENERAL_HELP,
+  HELP_TOPICS,
+  PAGES_MAP,
+  PAGES_MAP_OPEN_ON,
+  helpForPage,
+  helpForPath,
+  stepTarget,
+  stepText,
+} from "@/lib/help";
 
 const ALL_TOPICS = [...Object.entries(HELP_TOPICS), ["general", GENERAL_HELP] as const];
 
@@ -58,6 +68,74 @@ describe("help topics", () => {
     ];
     expect(new Set(lines).size).toBe(lines.length);
     expect(JSON.stringify(topic)).not.toMatch(/[–—]/);
+  });
+
+  // The pages a tester could not tell apart each get a "How it works" strip.
+  const FLOW_PAGES = [
+    "/connections",
+    "/compare",
+    "/visualizer",
+    "/script-editor",
+    "/deploy",
+    "/versionsync",
+    "/drift",
+    "/performance",
+    "/history",
+    "/requests",
+  ];
+
+  test.each(FLOW_PAGES)("%s: has a How it works flow", (page) => {
+    expect(HELP_TOPICS[page].flow).toBeDefined();
+  });
+
+  test.each(ALL_TOPICS)("%s: a flow is four short steps, each said once, with no long dashes", (_page, topic) => {
+    if (!topic.flow) return;
+    expect(topic.flow).toHaveLength(4);
+    expect(new Set(topic.flow).size).toBe(4);
+    for (const step of topic.flow) {
+      expect(wordCount(step)).toBeGreaterThan(0);
+      expect(wordCount(step)).toBeLessThanOrEqual(12);
+      expect(step).not.toMatch(/[–—]/);
+    }
+  });
+
+  test("the map of the pages: the main road in order, the rest around it", () => {
+    expect(PAGES_MAP.road.map((page) => page.title)).toEqual([
+      "Connections",
+      "Compare & Author",
+      "Script Editor",
+      "Deploy",
+    ]);
+    expect(PAGES_MAP.around.map((page) => page.title)).toEqual([
+      "Visualizer",
+      "Version Sync",
+      "Drift",
+      "Performance",
+      "History",
+      "Requests",
+    ]);
+    expect(HELP_TOPICS[PAGES_MAP_OPEN_ON].title).toBe("Dashboard");
+  });
+
+  test("every page on the map is a real page, under its menu name, with one line and no long dashes", () => {
+    for (const page of [...PAGES_MAP.road, ...PAGES_MAP.around]) {
+      expect(HELP_TOPICS[page.href]?.title).toBe(page.title);
+      expect(wordCount(page.line)).toBeGreaterThan(0);
+      expect(page.line).not.toMatch(/[–—]/);
+    }
+  });
+
+  test("Version Sync says what a version is, and keeps its Show me anchors", () => {
+    const topic = HELP_TOPICS["/versionsync"];
+    expect(topic.blurb).toBe("Copy the versions one schema has onto another that is behind, so both end up the same.");
+    expect(topic.terms.find((entry) => entry.term === "Version")?.meaning).toBe(
+      "Deploy, Quick run and replays here record a version each time they run a script. " +
+        "Versions live in script groups: one group per Migration name, numbered v1, v2, v3."
+    );
+    const targets = topic.steps.map(stepTarget).join(" ");
+    for (const name of ["sync-pickers", "sync-swap", "sync-missing"]) {
+      expect(targets).toContain(`[data-tour="${name}"]`);
+    }
   });
 
   test("every page's help is named after its page, with no slogan in the way", () => {

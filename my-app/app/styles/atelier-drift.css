@@ -382,3 +382,14 @@ a.dr-row:hover { background: var(--surface-2); }
   .dr-stop { display: none; }
   .dr-grid { display: block; }
 }
+
+/* Acknowledged: a green status pill in the action row. It is words about the
+   drift, not a control, so it has no button look and no hover. */
+.dr-acked {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  min-height: 32px; padding: 0 12px; box-sizing: border-box;
+  border-radius: var(--r-pill);
+  background: var(--sync-soft); color: var(--sync);
+  font-size: 12.5px; font-weight: 600; line-height: 18px;
+  white-space: nowrap; cursor: default;
+}

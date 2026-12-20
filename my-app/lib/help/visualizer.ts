@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const visualizerHelp: HelpTopic = {
   title: "Visualizer",
   blurb: "See the shape of your data: a map of tables and the links between them.",
+  flow: [
+    "Pick a schema",
+    "See the map",
+    "Click a table",
+    "Open it in Compare",
+  ],
   purpose:
     "Visualizer draws a live map of any schema: its tables, columns and keys, and the foreign key paths between them. Side by side draws two schemas at once, so you can look for differences by eye before you compare them.",
   steps: [

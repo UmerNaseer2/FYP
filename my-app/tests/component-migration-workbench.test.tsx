@@ -173,6 +173,13 @@ describe("when the schemas already match", () => {
 });
 
 describe("the script name", () => {
+  it("says what the name groups, tied to the field", () => {
+    show();
+    expect(nameBox()).toHaveAccessibleDescription(
+      "This name groups versions into a script group. Save again under the same name and it becomes v2, v3. Use a new name for an unrelated change."
+    );
+  });
+
   it("saves under the typed name when it is already usable", async () => {
     show();
     await versionReady();
@@ -869,6 +876,13 @@ describe("what the push sends", () => {
       "href",
       "https://github.com/x/y/blob/main/v1.1.0.sql"
     );
+    // A private repository shows GitHub's Page not found to anyone signed
+    // out, which a tester read as a failed push. The line under the link says so.
+    expect(
+      screen.getByText(
+        "Private repository? GitHub shows Page not found unless you are signed in to GitHub with an account that can open it."
+      )
+    ).toBeInTheDocument();
   });
 });
 

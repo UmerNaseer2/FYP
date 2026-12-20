@@ -60,7 +60,7 @@ const TABS: { key: PerfTab; label: string }[] = [
 // tab lives in the help file (lib/help/performance.ts), under its sections.
 const TAB_BLURBS: Record<PerfTab, string> = {
   suggestions: "What this schema is likely to be slow at, and what to do about it.",
-  analyse: "Paste a query and see what the server would do with it, step by step.",
+  analyse: "Paste a query and see what the server would do with it, step by step. No query? Suggestions needs none.",
   history: "Every query analysed against this schema, and whether it has got slower.",
   activity: "What this server is doing at this moment. One reading, taken when you ask.",
   trends: "How this schema's structure, size and drift have changed over time.",

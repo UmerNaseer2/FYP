@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const historyHelp: HelpTopic = {
   title: "History",
   blurb: "Every drift check recorded in your organization, newest first.",
+  flow: [
+    "Everything is logged",
+    "Filter the list",
+    "Open a run",
+    "See exactly what ran",
+  ],
   purpose:
     "History lists the drift checks Schema Studio has recorded for your organization. Each one says which schema was checked, what the check found, and what started it.",
   steps: [

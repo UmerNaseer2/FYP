@@ -72,7 +72,7 @@ export function CompareHistory({ history }: { history: ComparisonHistoryView }) 
         )}
         <p className="help history__who">
           That run was made by <span className="mono">{history.by}</span>. Only
-          structural differences are tracked — row counts move whenever the
+          structural differences are tracked. Row counts move whenever the
           database is used, and counting that as drift would bury the schema
           change that matters.
         </p>

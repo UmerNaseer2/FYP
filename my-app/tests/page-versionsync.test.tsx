@@ -182,8 +182,13 @@ async function pickStagingToLive() {
 /** Pick Staging → Live, then open the replay check for the one missing version. */
 async function openReplayCheck() {
   await pickStagingToLive();
-  fireEvent.click(await screen.findByRole("button", { name: /^Run v2\.0\.0/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Replay 1 version" }));
 }
+
+// The page's own Replay button has the same name as the one in the check, so
+// the check's button is looked for inside the dialog.
+const replayInCheck = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Replay 1 version" });
+const findReplayInCheck = () => waitFor(replayInCheck);
 
 beforeEach(() => resetPageState());
 afterEach(() => cleanup());
@@ -215,12 +220,12 @@ describe("the page header", () => {
     expect(screen.getByText(HELP_TOPICS["/versionsync"].blurb)).toBeInTheDocument();
   });
 
-  it("says what a Run button does in the note beside the list, for a role that may replay", async () => {
+  it("says what the Replay button does in the note beside the list, for a role that may replay", async () => {
     setRoutes(baseRoutes());
     await pickStagingToLive();
 
     fireEvent.click(await screen.findByRole("button", { name: "Help: Missing on the Target" }));
-    expect(screen.getByRole("note")).toHaveTextContent(/The Run button replays the first version/);
+    expect(screen.getByRole("note")).toHaveTextContent(/The Replay button runs 1 version, after a check you confirm\./);
   });
 });
 
@@ -247,7 +252,7 @@ describe("the replay check's approval, for somebody who has to ask", () => {
 
     expect(await screen.findByText("Approved for you, once")).toBeInTheDocument();
     expect(screen.getByText(/reviewer@example.com/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled());
+    await waitFor(() => expect(replayInCheck()).toBeEnabled());
     // A dry run runs the SQL too, so it stays shut for somebody who may only
     // run with an approval.
     expect(screen.getByRole("button", { name: "Dry run" })).toBeDisabled();
@@ -267,7 +272,7 @@ describe("the replay check's approval, for somebody who has to ask", () => {
     await openReplayCheck();
 
     expect(await screen.findByText("Waiting for an Admin")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeDisabled();
+    expect(replayInCheck()).toBeDisabled();
   });
 
   it("does not count an approval somebody else asked for", async () => {
@@ -281,7 +286,7 @@ describe("the replay check's approval, for somebody who has to ask", () => {
     await openReplayCheck();
 
     expect(await screen.findByText("Needs an Admin's approval")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeDisabled();
+    expect(replayInCheck()).toBeDisabled();
   });
 
   it("says the approval state is unknown when the list cannot be read", async () => {
@@ -313,7 +318,7 @@ describe("the replay check's approval, for somebody who may answer", () => {
 
     await openReplayCheck();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled());
+    await waitFor(() => expect(replayInCheck()).toBeEnabled());
     expect(screen.queryByText(/Needs an/)).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
@@ -420,7 +425,7 @@ describe("the number beside Requests on the rail", () => {
       { match: "/api/scripts/apply", method: "POST", body: { success: true, results: [] } },
     ]);
     await openReplayCheck();
-    const replay = await screen.findByRole("button", { name: "Replay 1 version" });
+    const replay = await findReplayInCheck();
     await waitFor(() => expect(replay).toBeEnabled());
     expect(heard).not.toHaveBeenCalled();
 
@@ -475,7 +480,7 @@ describe("what the replay check says about where it runs and its dry run", () =>
       )
     ).toBeInTheDocument();
     // A warning only: the replay itself stays open.
-    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled();
+    expect(replayInCheck()).toBeEnabled();
   });
 });
 
@@ -509,7 +514,7 @@ describe("what the replay check says about a rollback the dry run did not see wo
     setRoutes(dryRunAnswering({ rollbackCheck: "not_checked", rollbackNote: note }));
     await dryRun();
     expect(screen.getByText(new RegExp(`was not checked\\. ${note.replace(/[.]/g, "\\.")}`))).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled();
+    expect(replayInCheck()).toBeEnabled();
   });
 
   it("says a rollback ran with warnings", async () => {
@@ -560,7 +565,7 @@ describe("a version retired in the GitHub registry", () => {
       screen.getByText(/is retired in the GitHub registry, and a retired version can't be run on a database\./)
     ).toBeInTheDocument();
     expect(screen.getByText(/delete its retired note in GitHub, then reload this page\./)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Run / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Replay / })).toBeNull();
     // Nothing was sent to the apply route.
     expect(fetchCalls.some((call) => call.url.includes("/api/scripts/apply"))).toBe(false);
   });
@@ -574,9 +579,10 @@ describe("a version retired in the GitHub registry", () => {
     await pickStagingToLive();
 
     expect(await screen.findByText("Retired")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Run v2\.0\.0/ })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: /Run all/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Run .*v3\.0\.0/ })).toBeNull();
+    // The one button replays only what a run can reach: v2.0.0, not v3.0.0 or v4.0.0.
+    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled();
+    expect(screen.getByText("The first version runs in one transaction: all of it or none.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Replay [2-9]/ })).toBeNull();
   });
 
   it("is not marked from a note in another database, schema or script group", async () => {
@@ -598,7 +604,7 @@ describe("a version retired in the GitHub registry", () => {
     ]);
     await pickStagingToLive();
 
-    expect(await screen.findByRole("button", { name: /^Run v2\.0\.0/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Replay 1 version" })).toBeEnabled();
     await waitFor(() => expect(fetchCalls.some((call) => call.url.includes("/api/github/pull"))).toBe(true));
     expect(screen.queryByText("Retired")).toBeNull();
   });
@@ -610,7 +616,7 @@ describe("a version retired in the GitHub registry", () => {
     ]);
     await pickStagingToLive();
 
-    expect(await screen.findByRole("button", { name: /^Run v2\.0\.0/ })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Replay 1 version" })).toBeEnabled();
     expect(screen.queryByText("Retired")).toBeNull();
   });
 
@@ -629,7 +635,7 @@ describe("a version retired in the GitHub registry", () => {
       },
     ]);
     await openReplayCheck();
-    const replay = await screen.findByRole("button", { name: "Replay 1 version" });
+    const replay = await findReplayInCheck();
     await waitFor(() => expect(replay).toBeEnabled());
     fireEvent.click(replay);
 
@@ -695,7 +701,7 @@ describe("who may replay", () => {
     expect(await screen.findByText("A replay here needs an Admin's approval")).toBeInTheDocument();
     expect(screen.getByText(/you can run it once, within 7 days/)).toBeInTheDocument();
     expect(screen.queryByText("You can read this list, but not replay it")).not.toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /^Run v2\.0\.0/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Replay 1 version" })).toBeInTheDocument();
   });
 
   it("does not read approvals for a role that may replay by itself and may not answer", async () => {
@@ -706,7 +712,7 @@ describe("who may replay", () => {
 
     await openReplayCheck();
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeEnabled());
+    await waitFor(() => expect(replayInCheck()).toBeEnabled());
     expect(screen.getByRole("button", { name: "Dry run" })).toBeEnabled();
     expect(screen.queryByText("Approval state unknown")).not.toBeInTheDocument();
     expect(fetchCalls.some((call) => call.url.includes("/api/deploy/approvals"))).toBe(false);
@@ -723,7 +729,7 @@ describe("who may replay", () => {
     expect(await screen.findByText("Approval state unknown")).toBeInTheDocument();
     expect(screen.getByText(/^Your role \(Reader\) can't see approval requests\./)).toBeInTheDocument();
     expect(fetchCalls.some((call) => call.url.includes("/api/deploy/approvals"))).toBe(false);
-    expect(screen.getByRole("button", { name: "Replay 1 version" })).toBeDisabled();
+    expect(replayInCheck()).toBeDisabled();
   });
 });
 
@@ -769,7 +775,7 @@ describe("the version line", () => {
       "Sourcev3.0.0waits",
     ]);
     // And nothing is offered to run, on the line or in the list.
-    expect(screen.queryByRole("button", { name: /^Run / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Replay / })).toBeNull();
   });
 
   it("is not drawn for a Source with nothing applied", async () => {
@@ -779,7 +785,7 @@ describe("the version line", () => {
     ]);
     await pickStagingToLive();
 
-    expect(await screen.findByText("The Source has no recorded versions")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing to copy from the Source")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "The Source's versions" })).toBeNull();
   });
 });
@@ -823,8 +829,157 @@ describe("versions only the Target has", () => {
     ]);
     await pickStagingToLive();
 
-    expect(await screen.findByText("The Target has 1 version the Source doesn't")).toBeInTheDocument();
-    expect(screen.getByText(/Version Sync only copies the Source's versions to the Target/)).toBeInTheDocument();
+    expect(await screen.findByText("The Target has 1 version the Source never ran")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "It reached the Target through Deploy or Quick run. That is normal. Version Sync only copies " +
+          "from the Source to the Target, so it leaves this one alone. To copy it the other way, swap the two."
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText("Only on the Target:")).toBeInTheDocument();
+    expect(screen.getByText(/^app_core v3\.0\.0 · /)).toBeInTheDocument();
     expect(screen.queryByText(/diverged/)).toBeNull();
+  });
+
+  it("can be copied the other way with the Swap button in the note", async () => {
+    setRoutes([
+      {
+        match: "/api/versionsync/ledger",
+        body: (url: string) =>
+          url.includes("connectionId=1")
+            ? { entries: SOURCE_LEDGER }
+            : { entries: [...SOURCE_LEDGER, entry("3.0.0", "2026-03-01T00:00:00Z")] },
+      },
+      ...baseRoutes(),
+    ]);
+    await pickStagingToLive();
+    await screen.findByText("The Target has 1 version the Source never ran");
+
+    // Two buttons swap: the round one between the pickers, and this one.
+    const swaps = screen.getAllByRole("button", { name: "Swap Source and Target" });
+    expect(swaps).toHaveLength(2);
+    fireEvent.click(swaps[1]);
+
+    // Live is the Source now, so its extra version is the one to replay.
+    expect(await screen.findByRole("heading", { name: "Missing on the Target (1)" })).toBeInTheDocument();
+    expect(screen.getByText(/^Recorded on Live, /)).toBeInTheDocument();
+    expect(screen.queryByText(/the Source never ran/)).toBeNull();
+  });
+});
+
+describe("the plain words on the page", () => {
+  it("shows the three steps and what a version is before anything is picked", async () => {
+    setRoutes(baseRoutes());
+    render(<VersionSyncPage />);
+
+    const steps = within(await screen.findByRole("list", { name: "How Version Sync works" }))
+      .getAllByRole("listitem")
+      .map((step) => step.textContent);
+    expect(steps).toEqual([
+      "1Pick the schema that is ahead. That is the Source.",
+      "2Pick the one that is behind. That is the Target.",
+      "3Replay what is missing, oldest first, in one transaction.",
+    ]);
+    expect(await screen.findByText("1 · Source, the one ahead")).toBeInTheDocument();
+    expect(screen.getByText("2 · Target, the one behind")).toBeInTheDocument();
+    expect(screen.getByText("What is a version?")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Deploy, Quick run and replays here record a version each time they run a script. Versions live in " +
+          "script groups: one group per Migration name, numbered v1, v2, v3."
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("says how many versions each side has recorded", async () => {
+    setRoutes(baseRoutes());
+    await pickStagingToLive();
+
+    expect(await screen.findByText("2 versions recorded")).toBeInTheDocument();
+    expect(screen.getByText("1 version recorded")).toBeInTheDocument();
+  });
+
+  it("points an empty Source at Compare & Author", async () => {
+    setRoutes([{ match: "/api/versionsync/ledger", body: { entries: [] } }, ...baseRoutes()]);
+    await pickStagingToLive();
+
+    expect(await screen.findByText("Nothing to copy from the Source")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "A version is recorded each time Deploy, Quick run or a replay here runs a script. " +
+          "Nothing has run on Staging that way yet. Changes made by hand record no version."
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Compare them in Compare & Author" })).toHaveAttribute(
+      "href",
+      expect.stringMatching(/\/compare$/)
+    );
+  });
+});
+
+describe("the missing list", () => {
+  /** A Source three versions ahead, in two script groups that took turns. */
+  const AHEAD = [
+    SOURCE_LEDGER[0],
+    SOURCE_LEDGER[1],
+    { ...entry("1.0.0", "2026-03-01T00:00:00Z"), scriptName: "customer_emails" },
+    entry("3.0.0", "2026-04-01T00:00:00Z"),
+  ];
+
+  beforeEach(() =>
+    setRoutes([
+      {
+        match: "/api/versionsync/ledger",
+        body: (url: string) =>
+          url.includes("connectionId=1") ? { entries: AHEAD } : { entries: TARGET_LEDGER },
+      },
+      ...baseRoutes(),
+      { match: /\/api\/deploy\/approvals\?/, method: "GET", body: { approvals: [] } },
+      { match: "/api/scripts/apply", method: "POST", body: { success: true, results: [] } },
+    ])
+  );
+
+  it("puts each version under its script group, oldest first, and says where it was recorded", async () => {
+    await pickStagingToLive();
+
+    expect(await screen.findByRole("heading", { name: "Missing on the Target (3)" })).toBeInTheDocument();
+    expect(screen.getByText("oldest first")).toBeInTheDocument();
+
+    const core = screen.getByRole("region", { name: "Script group app_core" });
+    expect(within(core).getByText("2 missing")).toBeInTheDocument();
+    expect(within(core).getAllByRole("listitem").map((row) => row.querySelector("b")?.textContent)).toEqual([
+      "v2.0.0",
+      "v3.0.0",
+    ]);
+    const emails = screen.getByRole("region", { name: "Script group customer_emails" });
+    expect(within(emails).getByText("1 missing")).toBeInTheDocument();
+    expect(within(emails).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getAllByText(/^Recorded on Staging, /)).toHaveLength(3);
+  });
+
+  it("replays all of them with one button, in the order the Source ran them", async () => {
+    await pickStagingToLive();
+
+    expect(
+      await screen.findByText("All three run in one transaction: all of them or none.")
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Replay 3 versions" }));
+
+    // The check opens for all three. Its own button counts them too.
+    const check = await screen.findByRole("dialog");
+    const replay = within(check).getByRole("button", { name: "Replay 3 versions" });
+    await waitFor(() => expect(replay).toBeEnabled());
+    fireEvent.click(replay);
+    await screen.findByText(/^Replayed 3 versions onto /);
+    const sent = await waitFor(() => {
+      const call = fetchCalls.find((c) => c.url.includes("/api/scripts/apply") && c.body?.includes('"dryRun":false'));
+      expect(call).toBeDefined();
+      return call!;
+    });
+    expect(
+      (JSON.parse(String(sent.body)).scripts as { script_name: string; version: string }[]).map(
+        (script) => `${script.script_name} ${script.version}`
+      )
+    ).toEqual(["app_core 2.0.0", "customer_emails 1.0.0", "app_core 3.0.0"]);
   });
 });

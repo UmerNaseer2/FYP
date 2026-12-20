@@ -87,7 +87,12 @@ describe("drift resolution bar", () => {
       "/compare?schema=7"
     );
     expect(screen.getByRole("button", { name: "Re-baseline to live" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: /Acknowledge/ })).toBeEnabled();
+    const acknowledge = screen.getByRole("button", { name: /Acknowledge/ });
+    expect(acknowledge).toBeEnabled();
+    // Testers could not see it as a ghost button: it is outlined, with a check.
+    expect(acknowledge).toHaveClass("btn-secondary");
+    expect(acknowledge).not.toHaveClass("btn-ghost");
+    expect(acknowledge.querySelector('svg[aria-hidden="true"] path')).toHaveAttribute("d", "M20 6 9 17l-5-5");
     expect(screen.getByRole("button", { name: /Check drift now/ })).toBeEnabled();
   });
 
@@ -110,6 +115,14 @@ describe("drift resolution bar", () => {
     const done = screen.getByRole("status");
     expect(done).toHaveTextContent("Acknowledged");
     expect(done).not.toHaveAttribute("aria-disabled");
+    // A green pill with a check mark, with no button look to invite a click.
+    expect(done).toHaveClass("dr-acked");
+    expect(done).not.toHaveClass("btn");
+    expect(done).toHaveAttribute(
+      "title",
+      "This drift is marked as reviewed. Nothing in the database was changed."
+    );
+    expect(done.querySelector('svg[aria-hidden="true"] path')).toHaveAttribute("d", "M20 6 9 17l-5-5");
     // The other ways to resolve the drift stay open.
     expect(screen.getByRole("button", { name: "Re-baseline to live" })).toBeEnabled();
     expect(screen.getByRole("button", { name: /Check drift now/ })).toBeEnabled();

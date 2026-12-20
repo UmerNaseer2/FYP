@@ -3,11 +3,30 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Button, ConfirmDialog } from "@/components/ui";
-import { CompareIcon, CheckIcon } from "@/components/ui/icons";
+import { CompareIcon } from "@/components/ui/icons";
 import { useUser } from "@/hooks/useUser";
 import { refusalMessage } from "@/lib/roles/permissions";
 import { RecheckDriftButton, useDriftCheckRefusal } from "./RecheckDriftButton";
 import { apiFetch } from "@/lib/ui/api-fetch";
+
+/** The check mark on Acknowledge and on the Acknowledged pill. */
+function AckCheck() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
 
 type DriftState = "drifted" | "in_sync" | "unreachable" | "no_baseline";
 
@@ -143,18 +162,18 @@ export function DriftResolutionBar({
       {canResolve && acknowledged && (
         // Words about the drift, not a control: a status, so a screen reader
         // hears it once the drift is acknowledged. It takes no focus.
+        // A green pill and not a button, so nobody tries to press it.
         <span
-          className="btn btn-ghost btn-sm"
+          className="dr-acked"
           role="status"
           title="This drift is marked as reviewed. Nothing in the database was changed."
-          style={{ cursor: "default", opacity: 0.75 }}
         >
-          <CheckIcon size={13} /> Acknowledged
+          <AckCheck /> Acknowledged
         </span>
       )}
       {canResolve && !acknowledged && (
         <Button
-          variant="ghost"
+          variant="secondary"
           size="sm"
           onClick={() => void post("/api/lineage/acknowledge", "acknowledge")}
           disabled={anyBusy || resolveRefusal !== null}
@@ -164,7 +183,7 @@ export function DriftResolutionBar({
             "Acknowledging…"
           ) : (
             <>
-              <CheckIcon size={13} /> Acknowledge
+              <AckCheck /> Acknowledge
             </>
           )}
         </Button>

@@ -6,13 +6,14 @@
  *
  * The text itself is checked in tests/help-topics.test.ts.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { HelpButton, HelpProvider } from "@/components/help/HelpPanel";
 import { PageHeader } from "@/components/studio/PageHeader";
 import { PageTabs } from "@/components/studio/PillTabs";
 import { HelpHint } from "@/components/ui/HelpHint";
-import { BLURB_MAX_WORDS, HELP_TOPICS, stepText } from "@/lib/help";
+import { OrgContext } from "@/hooks/useOrg";
+import { BLURB_MAX_WORDS, HELP_TOPICS, PAGES_MAP, stepText } from "@/lib/help";
 
 let mockPathname = "/acme/deploy";
 jest.mock("next/navigation", () => ({ usePathname: () => mockPathname }));
@@ -76,6 +77,97 @@ function putOnScreen(element: HTMLElement) {
   element.getBoundingClientRect = () => box as DOMRect;
   element.getClientRects = () => [box] as unknown as DOMRectList;
 }
+
+/** Opens Help on the page at `pathname` and gives back the panel. */
+function openHelpAt(pathname: string): HTMLElement {
+  mockPathname = pathname;
+  render(
+    <OrgContext.Provider value={{ slug: "acme", name: "Acme" }}>
+      <HelpProvider>
+        <HelpButton />
+      </HelpProvider>
+    </OrgContext.Provider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Help" }));
+  return screen.getByRole("dialog");
+}
+
+describe("How it works strip in Help", () => {
+  test("a page with a flow shows its four steps, in order, as a list", () => {
+    const panel = openHelpAt("/acme/drift");
+    expect(within(panel).getByRole("heading", { name: "How it works" })).toBeTruthy();
+
+    const strip = panel.querySelector("[data-help-flow]") as HTMLElement;
+    const list = within(strip).getByRole("list");
+    expect(list.tagName).toBe("OL");
+    const steps = within(list).getAllByRole("listitem");
+    expect(steps.map((step) => step.querySelector(".help-flow__text")?.textContent)).toEqual([
+      ...HELP_TOPICS["/drift"].flow!,
+    ]);
+    // The drawn numbers are for the eye; the list itself carries the order.
+    for (const step of steps) {
+      expect(step.querySelector(".help-num")?.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  test("it sits under what the page is for, above the steps", () => {
+    const panel = openHelpAt("/acme/deploy");
+    const headings = within(panel)
+      .getAllByRole("heading", { level: 5 })
+      .map((heading) => heading.textContent);
+    expect(headings.slice(0, 3)).toEqual(["What this page is for", "How it works", "Steps"]);
+  });
+
+  test("a page with no flow has no strip", () => {
+    const panel = openHelpAt("/acme/admin");
+    expect(HELP_TOPICS["/admin"].flow).toBeUndefined();
+    expect(panel.querySelector("[data-help-flow]")).toBeNull();
+    expect(within(panel).queryByRole("heading", { name: "How it works" })).toBeNull();
+  });
+});
+
+describe("How the pages fit together fold in Help", () => {
+  test("it starts open on the Dashboard, with the main road in order and the pages around it", () => {
+    const panel = openHelpAt("/acme/studio");
+    const toggle = within(panel).getByRole("button", { name: "How the pages fit together" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    const road = within(panel).getByRole("list", { name: "The main road" });
+    expect(road.tagName).toBe("OL");
+    expect(within(road).getAllByRole("listitem").map((item) => item.textContent)).toEqual(
+      PAGES_MAP.road.map((page, index) => `${index + 1}${page.title}${page.line}`)
+    );
+    const around = within(panel).getByRole("list", { name: "Around it" });
+    expect(within(around).getAllByRole("listitem").map((item) => item.textContent)).toEqual(
+      PAGES_MAP.around.map((page) => `${page.title}${page.line}`)
+    );
+  });
+
+  test("it starts closed on any other page, and the button opens and closes it", () => {
+    const panel = openHelpAt("/acme/drift");
+    const toggle = within(panel).getByRole("button", { name: "How the pages fit together" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(panel).queryByRole("list", { name: "The main road" })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(panel).getByRole("list", { name: "The main road" })).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(within(panel).queryByRole("list", { name: "The main road" })).toBeNull();
+  });
+
+  test("a page's name links to that page inside the organization, and pressing it closes Help", () => {
+    const panel = openHelpAt("/acme/studio");
+    const link = within(panel).getByRole("link", { name: "Version Sync" });
+    expect(link.getAttribute("href")).toBe("/acme/versionsync");
+
+    link.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(link);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
 
 describe("Show me links in Help", () => {
   function openHelp(withTarget: boolean) {

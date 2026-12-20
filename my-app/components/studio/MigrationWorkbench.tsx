@@ -10,6 +10,7 @@ import {
   RefreshIcon,
   AlertTriangleIcon,
 } from "@/components/ui/icons";
+import { PrivateRepoHint } from "./PrivateRepoHint";
 import { ScriptFullScreen } from "@/components/studio/ScriptFullScreen";
 import { containsTransactionControl, hasExecutableSql } from "@/lib/sql/guard";
 import { countOf } from "@/lib/ui/plural";
@@ -820,7 +821,14 @@ export function MigrationWorkbench({
                 clearStaleError();
               }}
               placeholder="migration_name"
+              aria-describedby={`${fieldId}-name-help`}
             />
+            {/* Version Sync lists script groups by this name, so the field
+                says what the name does. */}
+            <p id={`${fieldId}-name-help`} className="help mt-1">
+              This name groups versions into a script group. Save again under the same name and it
+              becomes v2, v3. Use a new name for an unrelated change.
+            </p>
             {/* The name the file is really saved under, whenever it is not
                 exactly what was typed. */}
             {scriptName !== "" && name.trim() === "" && (
@@ -1273,6 +1281,7 @@ export function MigrationWorkbench({
                           </>
                         )}
                       </div>
+                      {push.url && <PrivateRepoHint />}
                       {push.rollbackLine && <div className="mt-1">{push.rollbackLine}</div>}
                       {/* Pushing puts the version in the registry. It does not
                           run it against anything (see the note at the top of

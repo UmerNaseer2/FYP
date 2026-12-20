@@ -11,12 +11,14 @@
 import { readFileSync, readdirSync } from "fs";
 import path from "path";
 import type { PermissionKey } from "@/lib/roles/permissions";
+import { NAV_ITEMS } from "@/components/studio/nav";
 import {
   START_TOUR_EVENT,
   readTourMemory,
   readTourParam,
   startTour,
   stopCountWords,
+  stopKickerLine,
   tourPicks,
   tourStops,
   withoutTourParam,
@@ -180,6 +182,26 @@ describe("the stops", () => {
       }
       if (stop.empty) expect(stop.targets).toContain(stop.empty.target);
     }
+  });
+});
+
+describe("the line above each title", () => {
+  test("names the stop's page as the side menu does, and Top bar for Help", () => {
+    expect(stops("new", ADMIN).map((stop) => stopKickerLine(stop, NAV_ITEMS))).toEqual([
+      "Home › Dashboard",
+      "Connect › Connections",
+      "Compare › Compare & Author",
+      "Migration › Compare & Author",
+      "Script › Script Editor",
+      "Ship › Deploy",
+      "Watch › Drift",
+      "Ask › Requests",
+      "Help › Top bar",
+    ]);
+  });
+
+  test("keeps the kicker alone for a page the menu does not list", () => {
+    expect(stopKickerLine({ kicker: "Ship", page: "/nowhere" }, NAV_ITEMS)).toBe("Ship");
   });
 });
 

@@ -180,11 +180,32 @@ export function RollbackCard({
             {appliedNewestFirst.length > 0 && (
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                // Outlined with an undo mark, so it is easy to find. Close stays quiet.
+                className={`btn btn-sm ${rollbackOpen ? "btn-ghost" : "btn-secondary"}`}
                 disabled={rollbackBusy !== null}
                 onClick={() => setRollbackOpen((open) => !open)}
               >
-                {rollbackOpen ? "Close" : "Plan a rollback"}
+                {rollbackOpen ? (
+                  "Close"
+                ) : (
+                  <>
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M9 14 4 9l5-5" />
+                      <path d="M4 9h11a5 5 0 0 1 0 10h-3" />
+                    </svg>
+                    Plan a rollback
+                  </>
+                )}
               </button>
             )}
           </div>

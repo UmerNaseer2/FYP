@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const scriptEditorHelp: HelpTopic = {
   title: "Script Editor",
   blurb: "Write a migration by hand and save it to GitHub as a numbered version.",
+  flow: [
+    "Open a version",
+    "Edit and check it",
+    "Push it to GitHub",
+    "Deploy it",
+  ],
   purpose:
     "Script Editor is where you write a migration by hand and save it to the GitHub registry as a numbered version. " +
     "Nothing runs against a database from this page. Running a saved version is done on Deploy.",

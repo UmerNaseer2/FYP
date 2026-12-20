@@ -5,6 +5,12 @@ import type { HelpTopic } from "./types";
 export const deployHelp: HelpTopic = {
   title: "Deploy",
   blurb: "Run saved versions on a database, or type SQL and run it now.",
+  flow: [
+    "Pick a version",
+    "Pick the databases",
+    "Rehearse, then run",
+    "Check, or roll back",
+  ],
   purpose:
     "Deploy brings one schema of a database up to a version. It runs versions saved to the registry from Compare & Author or the Script Editor. For a small change, Quick run takes SQL you type, or SQL the AI writes from your words, and saves it as the next version as it runs. Each run goes in one transaction, so all of its migrations are applied or none are.",
   steps: [
