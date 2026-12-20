@@ -23,8 +23,9 @@ A careful review of the 2.1.2 fixes, and what it found, fixed.
   replay only the versions before it. The versions a replay will run are
   numbered in run order, and the Swap button on the card for versions the
   Source never ran shows only when swapping would copy something.
-- **Performance fills in a query that runs.** Picking a table chip on
-  Analyse fills in `SELECT * FROM` that table with `LIMIT 100`. The chips
+- **Performance fills in a query that runs.** A table chip on Analyse now
+  puts quotes around the schema and table names, so a schema named after a
+  SQL word, such as `user` or `order`, no longer breaks the query. The chips
   show only while the query box is empty, and screen readers hear which day
   filter is picked on History.
 - **Help marks the pages your role cannot open.** The page map shows them
